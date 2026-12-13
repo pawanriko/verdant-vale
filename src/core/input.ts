@@ -1,4 +1,4 @@
-import { createTouchControls } from './touch.ts';
+import { createTouchControls, type TouchControlsHandle, type TouchLayout } from './touch.ts';
 
 /** Keyboard and touch share intents; gameplay never reads DOM events. */
 export class Input {
@@ -7,9 +7,15 @@ export class Input {
   private touchAxis = { x: 0, y: 0 };
   private lookDelta = { x: 0, y: 0 };
   private jumpBufferedAt = -Infinity;
+  private dashBufferedAt = -Infinity;
+  private photoBufferedAt = -Infinity;
   private interactPending = false;
   private rest = false;
-  private resetTouch?: () => void;
+  private touchControls?: TouchControlsHandle;
+  lookSensitivity = 1;
+  movementSensitivity = 1;
+  stickDeadzone = 0.12;
+  invertY = false;
   readonly element: HTMLElement;
   pointerLocked = false;
 
@@ -17,7 +23,7 @@ export class Input {
     this.element = element;
     const touch = matchMedia('(pointer: coarse)').matches ||
       new URLSearchParams(location.search).get('touch') === '1';
-    if (touch) this.resetTouch = createTouchControls(element, {
+    if (touch) this.touchControls = createTouchControls(element, {
       move: (x, y) => { this.touchAxis = { x, y }; if (x || y) this.rest = false; },
       look: (x, y) => { this.lookDelta.x += x; this.lookDelta.y += y; },
       action: (code, down) => this.setAction(code, down, this.touchKeys),
@@ -57,9 +63,15 @@ export class Input {
     if (down) source.add(code); else source.delete(code);
     if (!down || wasDown) return;
     if (code === 'Space') { this.jumpBufferedAt = performance.now(); this.rest = false; }
+    if (code === 'KeyF') this.dashBufferedAt = performance.now();
+    if (code === 'KeyP') this.photoBufferedAt = performance.now();
     if (code === 'KeyE') this.interactPending = true;
     if (code === 'KeyQ') this.rest = !this.rest;
     if (this.moveAxis().x || this.moveAxis().y) this.rest = false;
+  }
+
+  applyTouchLayout(layout: TouchLayout): void {
+    this.touchControls?.applyLayout(layout);
   }
 
   reset(): void {
@@ -68,9 +80,11 @@ export class Input {
     this.touchAxis = { x: 0, y: 0 };
     this.lookDelta = { x: 0, y: 0 };
     this.jumpBufferedAt = -Infinity;
+    this.dashBufferedAt = -Infinity;
+    this.photoBufferedAt = -Infinity;
     this.interactPending = false;
     this.rest = false;
-    this.resetTouch?.();
+    this.touchControls?.reset();
   }
 
   isDown(...codes: string[]): boolean {
@@ -81,6 +95,13 @@ export class Input {
   moveAxis(): { x: number; y: number } {
     let x = this.touchAxis.x;
     let y = this.touchAxis.y;
+    const touchLength = Math.hypot(x, y);
+    if (touchLength <= this.stickDeadzone) { x = 0; y = 0; }
+    else {
+      const scaled = Math.min(1, (touchLength - this.stickDeadzone) / Math.max(0.001, 1 - this.stickDeadzone));
+      const scale = scaled / touchLength * this.movementSensitivity;
+      x *= scale; y *= scale;
+    }
     if (this.isDown('KeyW', 'ArrowUp')) y += 1;
     if (this.isDown('KeyS', 'ArrowDown')) y -= 1;
     if (this.isDown('KeyD', 'ArrowRight')) x += 1;
@@ -100,6 +121,18 @@ export class Input {
     return true;
   }
 
+  consumeDash(windowMs = 180): boolean {
+    if (performance.now() - this.dashBufferedAt > windowMs) return false;
+    this.dashBufferedAt = -Infinity;
+    return true;
+  }
+
+  consumePhoto(windowMs = 250): boolean {
+    if (performance.now() - this.photoBufferedAt > windowMs) return false;
+    this.photoBufferedAt = -Infinity;
+    return true;
+  }
+
   consumeInteract(): boolean {
     const pending = this.interactPending;
     this.interactPending = false;
@@ -107,7 +140,10 @@ export class Input {
   }
 
   consumeLook(): { x: number; y: number } {
-    const delta = this.lookDelta;
+    const delta = {
+      x: this.lookDelta.x * this.lookSensitivity,
+      y: this.lookDelta.y * this.lookSensitivity * (this.invertY ? -1 : 1),
+    };
     this.lookDelta = { x: 0, y: 0 };
     return delta;
   }

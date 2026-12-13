@@ -6,30 +6,40 @@ import { riverCenterX, riverSurfaceY } from './river-path.ts';
 // Six color-pass calls, no shadow passes/textures, 160 pollen particles.
 // Against PLAN: <80 mobile calls, <120k triangles, <=1200 active particles.
 // If fill-bound, reduce pollen count/size and waterfall width before geometry.
-const LIFE = { flowers: 192, birds: 9, pollen: 160, pollenRadius: 23 };
+const LIFE = { flowers: 192, birds: 9, pollen: 160, pollenRadius: 23, animals: 6 };
+
+export interface GrazerState {
+  mesh: THREE.Mesh; x: number; z: number; heading: number; speed: number;
+  phase: number; homeX: number; homeZ: number;
+}
 
 export class WorldLife {
   readonly waterfallPosition: THREE.Vector3;
   private readonly group = new THREE.Group();
   private readonly time = { value: 0 };
   private readonly player = { value: new THREE.Vector3() };
+  private readonly terrain: Terrain;
+  readonly animals: GrazerState[] = [];
 
   constructor(scene: THREE.Scene, terrain: Terrain) {
+    this.terrain = terrain;
     this.group.name = 'valley-life';
     const spawn = terrain.findSpawn();
     this.player.value.copy(spawn);
     this.waterfallPosition = this.chooseWaterfall(terrain, spawn);
     this.buildFlowers(terrain, spawn);
     this.buildBirds(spawn);
+    this.buildAnimals(spawn);
     this.buildPollen();
     this.buildWaterfall(terrain);
     scene.add(this.group);
   }
 
   /** time is absolute elapsed seconds; dt is retained for the integration contract. */
-  update(time: number, _dt: number, playerPosition: THREE.Vector3): void {
+  update(time: number, dt: number, playerPosition: THREE.Vector3): void {
     this.time.value = time;
     this.player.value.copy(playerPosition);
+    this.animateAnimals(time, dt, playerPosition);
   }
 
   dispose(): void {
@@ -160,6 +170,85 @@ export class WorldLife {
     flock.name = 'meadow-birds';
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(spawn.x, spawn.y + 26, spawn.z), 42);
     this.group.add(flock);
+  }
+
+  private buildAnimals(spawn: THREE.Vector3): void {
+    // Six merged low-poly grazers, one draw call each, wandering near the
+    // spawn meadow. Cheap CPU steering only runs within 110 m of the player.
+    const parts: THREE.BufferGeometry[] = [];
+    const add = (geometry: THREE.BufferGeometry, hex: string) => parts.push(colorGeometry(geometry, hex));
+    const body = new THREE.IcosahedronGeometry(0.55, 1);
+    body.scale(1.5, 0.85, 0.75); body.translate(0, 0.85, 0); add(body, '#8a6a4f');
+    const neck = new THREE.BoxGeometry(0.22, 0.55, 0.25);
+    neck.rotateZ(-0.6); neck.translate(0.75, 1.05, 0); add(neck, '#96755a');
+    const head = new THREE.BoxGeometry(0.42, 0.3, 0.3);
+    head.translate(1.05, 1.35, 0); add(head, '#96755a');
+    const snout = new THREE.BoxGeometry(0.25, 0.18, 0.2);
+    snout.translate(1.3, 1.3, 0); add(snout, '#6f5340');
+    for (const side of [-1, 1]) {
+      const ear = new THREE.ConeGeometry(0.09, 0.28, 4);
+      ear.rotateZ(side * 0.5); ear.translate(0.95, 1.55, side * 0.2); add(ear, '#7d5f49');
+      const antler = new THREE.CylinderGeometry(0.018, 0.032, 0.52, 4);
+      antler.rotateZ(-0.55); antler.rotateX(side * 0.45); antler.translate(0.92, 1.68, side * 0.13); add(antler, '#cbb59a');
+    }
+    for (const x of [-0.45, 0.45]) for (const z of [-0.22, 0.22]) {
+      const leg = new THREE.CylinderGeometry(0.05, 0.04, 0.78, 5);
+      leg.translate(x, 0.39, z); add(leg, '#75563f');
+    }
+    const tail = new THREE.ConeGeometry(0.09, 0.34, 5);
+    tail.rotateZ(2.45); tail.translate(-0.85, 1.0, 0); add(tail, '#6f5340');
+    const geometry = merge(parts);
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const random = seeded(2026);
+    for (let i = 0; i < LIFE.animals; i++) {
+      const angle = (i / LIFE.animals) * Math.PI * 2 + random() * 0.5;
+      const radius = 18 + i * 7 + random() * 6;
+      let x = spawn.x + Math.cos(angle) * radius;
+      let z = spawn.z + Math.sin(angle) * radius;
+      let guard = 0;
+      while (this.terrain.heightAt(x, z) < riverSurfaceY(z) + 2 && guard++ < 12) {
+        x += (spawn.x - x) * 0.25; z += (spawn.z - z) * 0.25;
+      }
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = `grazer-${i}`;
+      mesh.position.set(x, this.terrain.heightAt(x, z), z);
+      this.group.add(mesh);
+      this.animals.push({
+        mesh, x, z, heading: random() * Math.PI * 2, speed: 0,
+        phase: random() * 10, homeX: x, homeZ: z,
+      });
+    }
+  }
+
+  private animateAnimals(time: number, dt: number, playerPosition: THREE.Vector3): void {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    for (const animal of this.animals) {
+      const dx = animal.x - playerPosition.x;
+      const dz = animal.z - playerPosition.z;
+      if (dx * dx + dz * dz > 12100) continue; // beyond 110 m: stay frozen
+      const awake = Math.sin(time * 0.23 + animal.phase * 3.1) > 0.05;
+      const targetSpeed = awake ? 0.55 : 0;
+      animal.speed += (targetSpeed - animal.speed) * Math.min(1, dt * 2);
+      animal.heading += Math.sin(time * 0.4 + animal.phase) * 0.25 * dt;
+      const homeDx = animal.homeX - animal.x;
+      const homeDz = animal.homeZ - animal.z;
+      const homeDist = Math.hypot(homeDx, homeDz);
+      if (homeDist > 16) {
+        const desired = Math.atan2(homeDz, homeDx);
+        let delta = desired - animal.heading;
+        delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+        animal.heading += delta * Math.min(1, dt * 1.5);
+      }
+      animal.x += Math.cos(animal.heading) * animal.speed * dt;
+      animal.z += Math.sin(animal.heading) * animal.speed * dt;
+      const moving = animal.speed > 0.08;
+      const bob = moving ? Math.abs(Math.sin(time * 5 + animal.phase * 4)) * 0.045 : 0;
+      animal.mesh.position.set(animal.x, this.terrain.heightAt(animal.x, animal.z) + 0.02 + bob, animal.z);
+      animal.mesh.rotation.y = -animal.heading;
+      animal.mesh.rotation.z = moving
+        ? Math.sin(time * 5 + animal.phase * 4) * 0.025
+        : Math.sin(time * 0.7 + animal.phase) * 0.055;
+    }
   }
 
   private buildPollen(): void {

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { CAPES, SaveStore, type Cape } from '../core/save.ts';
+import {
+  CAPES, PROFILE_PRESETS, SaveStore, sanitizeProfile,
+  type Cape, type Profile,
+} from '../core/save.ts';
 import type { Terrain } from '../world/terrain.ts';
 import { riverSurfaceY } from '../world/river-path.ts';
 import type { Player } from '../gameplay/player.ts';
@@ -93,23 +96,74 @@ export class Journey {
     this.motes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.motes.name = 'light-seeds';
     scene.add(this.motes);
-    traveller.setCapeColor(CAPES[this.save.progress.cape]);
+    this.applyProfile();
     this.syncCompleted();
   }
 
   get lightCount(): number { return this.save.progress.lights.length; }
   get completed(): number { return this.save.progress.tasks.length; }
   get availableCapes(): Cape[] {
-    return ['fern', ...(this.done('spirit') ? ['amber'] : []), ...(this.done('star') ? ['dusk'] : [])] as Cape[];
+    return ['fern', ...(this.done('spirit') ? ['amber'] : []), ...(this.done('star') ? ['dusk'] : []),
+      ...(this.save.progress.cosmeticsOwned.includes('comet') ? ['comet'] : [])] as Cape[];
   }
+  showMessage(text: string): void { this.say(text); }
   selectCape(cape: Cape): void {
     if (!this.availableCapes.includes(cape)) return;
     this.save.progress.cape = cape;
     this.traveller.setCapeColor(CAPES[cape]);
     this.save.persist();
   }
+  get profile(): Profile { return this.save.progress.profile; }
+  applyProfile(): void {
+    const profile = this.save.progress.profile;
+    this.traveller.setAppearance({
+      variant: profile.character,
+      outfit: profile.outfit,
+      hair: profile.hair,
+      accessory: profile.accessory,
+      capeColor: CAPES[this.save.progress.cape],
+    });
+  }
+  updateProfile(partial: Partial<Profile>): void {
+    const merged = { ...this.save.progress.profile, ...partial };
+    if (partial.character && partial.character !== this.save.progress.profile.character &&
+        partial.outfit === undefined && partial.hair === undefined) {
+      const preset = PROFILE_PRESETS[partial.character];
+      merged.outfit = preset.outfit;
+      merged.hair = preset.hair;
+    }
+    this.save.progress.profile = sanitizeProfile(merged);
+    this.applyProfile();
+    this.save.persist();
+  }
+  resetProgress(): void {
+    this.save.progress.lights = [];
+    this.save.progress.tasks = [];
+    this.save.progress.cape = 'fern';
+    this.save.progress.realm = 'valley';
+    this.save.progress.realmsVisited = ['valley'];
+    this.save.progress.xp = 0;
+    this.save.progress.currency = 0;
+    this.save.progress.materials = { feather: 0, bloom: 0, stone: 0 };
+    this.save.progress.talents = { swift: 0, wings: 0, deepLight: 0 };
+    this.save.progress.gear = { windCharm: false, stoneBoots: false, secondWind: false };
+    this.save.progress.shrines = [];
+    this.save.progress.notes = [];
+    this.save.progress.discoveries = [];
+    this.save.progress.sideQuests = [];
+    this.save.progress.raceBest = null;
+    this.save.progress.waypoint = null;
+    this.save.progress.cosmeticsOwned = ['fern'];
+    this.save.progress.loot = [];
+    this.guiding = false;
+    this.spiritPosition.copy(this.landmarks[0].position).add(new THREE.Vector3(7, 1.4, 6));
+    this.applyProfile();
+    this.syncCompleted();
+    this.say('Follow the golden seeds to the meadow lantern.');
+    this.save.persist();
+  }
   private done(id: string): boolean { return this.save.progress.tasks.includes(id); }
-  private say(text: string): void { this.message = text; this.messageTime = 6; }
+  private say(text: string): void { this.message = text; this.messageTime = 4.5; }
 
   update(dt: number, time: number, interact: boolean): void {
     const pos = this.player.position;

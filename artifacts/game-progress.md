@@ -31,7 +31,25 @@ Preserve existing terrain, river and vegetation. No copied Sky content.
 - Final evidence: artifacts/final-evidence.md. Area captures cover Hearth
   Meadow, Reedwater Bend, Bellweather Ridge and Cloud Garden.
 
+## Open-world + Android round (2026-12-14)
+- Swarm workers delivered: sky cycle + weather, portal realms, character
+  variants/customisation, live/full map, exploration POIs (shrines/notes/
+  ruins/murals/cave/village/boat/loot), side quests + wind race, photo mode.
+- Coordinator added: save v3 (XP/currency/materials/talents/gear/shrines/
+  notes/discoveries/raceBest/waypoint/loot), dash, mounts, Second Wind,
+  surface footsteps, adaptive music, idle-hidden HUD, Growth settings section,
+  FPS limits + adaptive resolution (vsync-aware), bloom/grade post pipeline.
+- Verifier rounds fixed: locked-time overwrite, adaptive ratchet on 60 Hz,
+  stale adaptive scale, joystick knob scaling, composer HUD stats, island
+  collider bob, boating teleport desync, airborne interact radii, cape drain
+  while boating, loot re-farm, touch-over-map stacking, H/R while typing.
+- Gates: tsc clean; build passes; 13/13 unit tests; button QA 58/58;
+  open-world QA 13/13; zero console errors in Playwright passes.
+- Android: Capacitor project generated, JDK 21 + SDK 37 installed on E:,
+  `assembleDebug` BUILD SUCCESSFUL (6.6 MB debug APK). No real-phone FPS yet.
+
 ## Remaining
-Real Android hardware tuning, PWA caching/distribution, Capacitor packaging
-after browser polish, and additional authored content. Do not claim verified
-Dimensity performance from emulator or development-laptop measurements.
+Real Android hardware tuning (120/144 Hz frame pacing, thermals), release
+signing for store builds, PWA caching, listened loudness check, and more
+authored content. Do not claim verified phone performance from emulator or
+development-laptop measurements.

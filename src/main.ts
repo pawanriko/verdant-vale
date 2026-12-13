@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import GUI from 'lil-gui';
 import { Input } from './core/input.ts';
 import { FrameStats } from './core/frame-stats.ts';
 import { Terrain } from './world/terrain.ts';
@@ -13,19 +12,24 @@ import { Player } from './gameplay/player.ts';
 import { Traveller } from './gameplay/character.ts';
 import { ThirdPersonCamera } from './gameplay/camera.ts';
 import { Atmosphere } from './world/atmosphere.ts';
-import { WorldLife } from './world/life.ts';
+import { WorldLife, type GrazerState } from './world/life.ts';
 import { Journey } from './tasks/journey.ts';
 import { JourneyHud } from './ui/journey-hud.ts';
 import { Soundscape } from './audio/soundscape.ts';
 import { Settings } from './ui/settings.ts';
-import { Minimap } from './ui/minimap.ts';
+import { Minimap, type MapMarker } from './ui/minimap.ts';
+import { PreferenceStore, type AndroidPreferences } from './core/preferences.ts';
+import { SkyCycle } from './world/sky-cycle.ts';
+import { WeatherSystem } from './world/weather.ts';
+import { RealmPortals, type RealmDefinition, type RealmId } from './world/realms.ts';
+import { PostProcessing } from './world/post-processing.ts';
+import { Exploration } from './world/exploration.ts';
+import { SideQuests } from './tasks/side-quests.ts';
+import { PhotoMode } from './ui/photo-mode.ts';
 import './style.css';
 
 const FIXED_DT = 1 / 60;
 const MAX_STEPS = 5;
-
-const HORIZON = new THREE.Color('#eedcc6');
-const SKY_TOP = new THREE.Color('#81b7c5');
 
 async function boot(): Promise<void> {
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
@@ -34,6 +38,10 @@ async function boot(): Promise<void> {
   const loaderText = document.querySelector<HTMLDivElement>('#loader-text')!;
   const energy = document.querySelector<HTMLMeterElement>('#cape-energy')!;
   const flightLabel = document.querySelector<HTMLElement>('#flight-label')!;
+  const preferenceStore = new PreferenceStore();
+  const prefs = preferenceStore.prefs;
+  let adaptiveScale = 1;
+  let wasTimeLocked = prefs.lockTime;
 
   // --- Physics ------------------------------------------------------------
   loaderText.textContent = 'Starting physics...';
@@ -56,7 +64,7 @@ async function boot(): Promise<void> {
   renderer.toneMappingExposure = 1.05;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(HORIZON, 190, 820);
+  scene.fog = new THREE.Fog(new THREE.Color('#eedcc6'), 190, 820);
 
   const camera = new THREE.PerspectiveCamera(
     62,
@@ -65,8 +73,6 @@ async function boot(): Promise<void> {
     4200,
   );
 
-  const sky = buildSky();
-  scene.add(sky);
   const atmosphere = new Atmosphere(scene);
 
   const hemi = new THREE.HemisphereLight('#fff0d9', '#69816b', 1.5);
@@ -86,6 +92,7 @@ async function boot(): Promise<void> {
   sun.shadow.normalBias = 0.35;
   scene.add(sun);
   scene.add(sun.target);
+  const skyCycle = new SkyCycle(scene, sun, hemi, scene.fog as THREE.Fog);
 
   // --- Terrain ------------------------------------------------------------
   loaderText.textContent = 'Sculpting terrain...';
@@ -106,7 +113,12 @@ async function boot(): Promise<void> {
   scene.add(vegetation.group);
 
   loaderText.textContent = 'Growing grass...';
-  let grass = new GrassField(terrain, { radius: 30, tufts: 8000 });
+  let grassTier: 'low' | 'high' = prefs.quality === 'balanced' ? 'low' : 'high';
+  let grass = new GrassField(terrain, {
+    quality: grassTier,
+    radius: grassTier === 'low' ? 24 : 30,
+    tufts: grassTier === 'low' ? 3500 : 8000,
+  });
   scene.add(grass.mesh);
   const life = new WorldLife(scene, terrain);
 
@@ -124,8 +136,190 @@ async function boot(): Promise<void> {
   const journey = new Journey(scene, terrain, player, traveller);
   const journeyHud = new JourneyHud();
   const sound = new Soundscape();
-  journey.onEvent = event => sound.play(event);
+  const progress = journey.save.progress;
+  const baseTuning = { ...player.tuning };
+  let recentDiscovery = 0;
+  let mountedAnimal: GrazerState | null = null;
+  let sideQuests: SideQuests | undefined;
+  const award = (xp: number, currency: number) => {
+    const before = Math.floor(progress.xp / 300) + 1;
+    progress.xp += xp;
+    progress.currency += currency;
+    const after = Math.floor(progress.xp / 300) + 1;
+    journey.save.persist();
+    if (after > before) {
+      journey.showMessage(`Level ${after}! The wind carries you further.`);
+      sound.play('bell');
+    }
+  };
+  const applyTalents = () => {
+    const talents = progress.talents;
+    const gear = progress.gear;
+    player.tuning.runSpeed = baseTuning.runSpeed * (1 + 0.07 * talents.swift);
+    player.tuning.glideSpeed = baseTuning.glideSpeed * (1 + 0.06 * talents.wings) * (gear.windCharm ? 1.1 : 1);
+    player.tuning.glideDrain = baseTuning.glideDrain * (1 - 0.12 * talents.wings);
+    player.tuning.flapCost = baseTuning.flapCost * (1 - 0.1 * talents.wings);
+    player.tuning.groundRecharge = baseTuning.groundRecharge * (1 + 0.25 * talents.deepLight);
+    player.tuning.restRecharge = baseTuning.restRecharge * (1 + 0.25 * talents.deepLight);
+    player.tuning.jumpVelocity = baseTuning.jumpVelocity * (gear.stoneBoots ? 1.08 : 1);
+  };
+  applyTalents();
+  const buySecondWind = () => {
+    if (progress.gear.secondWind) { journey.showMessage('Second Wind is already yours.'); return; }
+    if (progress.currency < 90) { journey.showMessage('Second Wind costs 90 sunshards — shrines and quests leave them like dew.'); return; }
+    progress.currency -= 90;
+    progress.gear.secondWind = true;
+    journey.save.persist();
+    sound.play('task');
+    journey.showMessage('Second Wind bought — an empty cape will fill itself once, high above the ground.');
+  };
+  const craftItem = (item: 'windCharm' | 'stoneBoots') => {
+    if (item === 'windCharm') {
+      if (progress.gear.windCharm) { journey.showMessage('Wind Charm already hums at your belt.'); return; }
+      if (progress.materials.feather < 3 || progress.materials.bloom < 2) {
+        journey.showMessage('Wind Charm needs 3 feathers and 2 blooms.'); return;
+      }
+      progress.materials.feather -= 3; progress.materials.bloom -= 2; progress.gear.windCharm = true;
+    } else {
+      if (progress.gear.stoneBoots) { journey.showMessage('Stone Boots already grip every ledge.'); return; }
+      if (progress.materials.stone < 3) { journey.showMessage('Stone Boots need 3 river stones.'); return; }
+      progress.materials.stone -= 3; progress.gear.stoneBoots = true;
+    }
+    applyTalents();
+    journey.save.persist();
+    sound.play('task');
+    journey.showMessage(item === 'windCharm' ? 'Wind Charm crafted — gliding feels lighter.' : 'Stone Boots crafted — leaps reach a little higher.');
+  };
+  const buyVendor = () => {
+    if (!progress.cosmeticsOwned.includes('comet')) {
+      if (progress.currency >= 120) {
+        progress.currency -= 120;
+        progress.cosmeticsOwned.push('comet');
+        journey.save.persist();
+        sound.play('task');
+        journey.showMessage('Comet cape bought! Choose it in Settings → Traveller.');
+        return;
+      }
+      journey.showMessage('The vendor turns a teal-green cape in the light. "120 sunshards, traveller."');
+      return;
+    }
+    buySecondWind();
+  };
+  const exploration = new Exploration(scene, terrain, {
+    onToast: text => journey.showMessage(text),
+    onShrine: id => sideQuests?.onShrine(id),
+    onNote: id => sideQuests?.onNote(id),
+    onLoot: (id, material) => {
+      if (progress.loot.includes(id)) return;
+      progress.loot.push(id);
+      progress.materials[material] += 1;
+      award(15, 5);
+      recentDiscovery = 1;
+      journey.showMessage(`Found ${material} (+1)`);
+    },
+    onDiscover: id => { sideQuests?.onDiscover(id); recentDiscovery = 1; },
+    onVendor: buyVendor,
+    onForge: () => {
+      if (!progress.gear.windCharm && progress.materials.feather >= 3 && progress.materials.bloom >= 2) craftItem('windCharm');
+      else if (!progress.gear.stoneBoots && progress.materials.stone >= 3) craftItem('stoneBoots');
+      else journey.showMessage('The forge is cold. Wind Charm: 3 feathers + 2 blooms · Stone Boots: 3 stones.');
+    },
+  }, {
+    litShrines: new Set(progress.shrines),
+    discoveries: new Set(progress.discoveries),
+    collectedLoot: new Set(progress.loot),
+  });
+  sideQuests = new SideQuests(scene, exploration.raceRings, progress, () => journey.save.persist(), {
+    toast: text => journey.showMessage(text),
+    award,
+  });
+  journey.onEvent = event => {
+    sound.play(event);
+    if (event === 'light') { award(10, 0); sideQuests?.onLight(); }
+    else if (event === 'task') award(60, 25);
+    else if (event === 'bell') award(80, 40);
+  };
+
+  const camRig = new ThirdPersonCamera(camera);
+  camRig.yaw = Math.PI * 0.15;
+  camRig.snap(spawn, world, player.collider);
+
+  const realms = new RealmPortals(scene, terrain, world, groundBody);
+  let currentRealm: RealmDefinition = realms.definitions[0];
+  realms.onTravel = realm => {
+    currentRealm = realm;
+    const progress = journey.save.progress;
+    progress.realm = realm.id;
+    if (!progress.realmsVisited.includes(realm.id)) progress.realmsVisited.push(realm.id);
+    journey.save.persist();
+    camRig.snap(player.position, world, player.collider);
+  };
+  const weather = new WeatherSystem(scene);
+  weather.onThunder = () => sound.playThunder();
+  const post = new PostProcessing(renderer, scene, camera);
+  const photo = new PhotoMode({
+    onZoom: delta => { camRig.distance = Math.min(22, Math.max(3, camRig.distance + delta)); },
+    onGrade: grade => post.setGrade(grade),
+    onEnabledChange: enabled => { if (!enabled) { post.setGrade(prefs.grade); camRig.distance = prefs.cameraDistance; } },
+    capture: () => {
+      post.render(scene, camera);
+      canvas.toBlob(blob => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'verdant-vale-photo.png';
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      });
+    },
+  });
   const minimap = new Minimap(terrain);
+  const spiritMarker: MapMarker = {
+    x: journey.spiritPosition.x, z: journey.spiritPosition.z,
+    label: 'Seed spirit', color: '#ffe9a8', active: false,
+  };
+  const waypointMarker: MapMarker = {
+    x: NaN, z: NaN, label: 'Waypoint', color: '#8dff9a', active: false, waypoint: true,
+  };
+  const mapMarkers: MapMarker[] = [
+    ...journey.landmarks.map(landmark => ({
+      id: landmark.id, fastTravel: false,
+      x: landmark.position.x, z: landmark.position.z,
+      label: landmark.name, color: '#ffd166', active: false,
+    })),
+    ...realms.definitions.map(realm => ({
+      id: `realm:${realm.id}`, fastTravel: false,
+      x: realm.portalPosition.x, z: realm.portalPosition.z,
+      label: `${realm.name} portal`, color: '#9be7ff', active: false,
+    })),
+    spiritMarker,
+    waypointMarker,
+  ];
+  minimap.onWaypoint = (x, z) => {
+    progress.waypoint = { x, z };
+    journey.save.persist();
+    journey.showMessage(`Waypoint set · ${Math.round(Math.hypot(player.position.x - x, player.position.z - z))} m`);
+  };
+  minimap.onFastTravel = marker => {
+    if (!marker.fastTravel || !marker.id) return;
+    mountedAnimal = null;
+    exploration.cancelBoating();
+    if (marker.id.startsWith('realm:')) {
+      realms.travelTo(marker.id.slice(6) as RealmId, player);
+      journey.showMessage(`Fast travel · ${currentRealm.name}`);
+    } else {
+      const landmark = journey.landmarks.find(entry => entry.id === marker.id);
+      if (landmark) {
+        player.teleport(landmark.position.x, landmark.position.y + 2, landmark.position.z);
+        camRig.snap(player.position, world, player.collider);
+        journey.showMessage(`Fast travel · ${landmark.area}`);
+      }
+    }
+  };
+  if (journey.save.progress.realm !== 'valley') {
+    realms.travelTo(journey.save.progress.realm, player);
+  }
   for (const landmark of journey.landmarks) {
     const p = landmark.position;
     world.createCollider(RAPIER.ColliderDesc.cylinder(.225, 2.5).setTranslation(p.x, p.y + .2, p.z), groundBody);
@@ -140,70 +334,102 @@ async function boot(): Promise<void> {
     world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(vertices.array), new Uint32Array(indices)), groundBody);
   }
 
-  const camRig = new ThirdPersonCamera(camera);
-  camRig.yaw = Math.PI * 0.15;
-  camRig.snap(spawn, world, player.collider);
-
   // A few dynamic props so "real physics" is visible from the first minute.
   spawnProps(world, scene, terrain);
 
   // --- Input --------------------------------------------------------------
   const input = new Input(canvas);
   const frameStats = new FrameStats();
-  const preferences = new Settings(sound, journey, quality => {
-    const low = quality === 'low';
-    terrain.setQuality(quality);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1 : 1.5));
-    sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
-    sun.shadow.map?.dispose();
-    sun.shadow.map = null;
-    grass.mesh.removeFromParent();
-    grass.mesh.geometry.dispose();
-    (grass.mesh.material as THREE.ShaderMaterial).uniforms.uMap.value.dispose();
-    (grass.mesh.material as THREE.Material).dispose();
-    grass = new GrassField(terrain, { quality, radius: low ? 24 : 30 });
-    scene.add(grass.mesh);
-  }, () => input.reset());
-
-  // --- Debug panel --------------------------------------------------------
-  const settings = {
-    shadows: true,
-    grass: true,
-    foliage: true,
-    fogNear: 190,
-    fogFar: 820,
-    pixelRatio: Math.min(window.devicePixelRatio, 1.5),
+  const applyPixelRatio = () => {
+    const cap = prefs.quality === 'balanced' ? 1 : prefs.quality === 'ultra' ? 2 : 1.5;
+    const ratio = Math.min(2.25, Math.min(window.devicePixelRatio, cap) * prefs.renderScale * adaptiveScale);
+    renderer.setPixelRatio(Math.max(0.5, ratio));
+    post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
   };
-  const gui = new GUI({ title: 'Verdant Vale' });
-  gui.add(settings, 'shadows').onChange((v: boolean) => {
-    sun.castShadow = v;
+  const applyPreferences = (next: AndroidPreferences) => {
+    prefs.quality = next.quality;
+    const tier: 'low' | 'high' = next.quality === 'balanced' ? 'low' : 'high';
+    terrain.setQuality(tier);
+    if (tier !== grassTier) {
+      grass.mesh.removeFromParent();
+      grass.mesh.geometry.dispose();
+      (grass.mesh.material as THREE.ShaderMaterial).uniforms.uMap.value.dispose();
+      (grass.mesh.material as THREE.Material).dispose();
+      grass = new GrassField(terrain, {
+        quality: tier,
+        radius: tier === 'low' ? 24 : 30,
+        tufts: tier === 'low' ? 3500 : 8000,
+      });
+      scene.add(grass.mesh);
+      grassTier = tier;
+    }
+    const shadowSize = next.quality === 'balanced' ? 1024 : 2048;
+    if (sun.shadow.mapSize.x !== shadowSize) {
+      sun.shadow.mapSize.set(shadowSize, shadowSize);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    sun.castShadow = next.shadows;
+    if (!next.adaptiveResolution) adaptiveScale = 1;
+    applyPixelRatio();
+    post.setEffects(next.effects && next.quality !== 'balanced', next.bloomStrength);
+    post.setGrade(next.grade);
+    sound.volume = next.volume;
+    sound.musicVolume = next.musicVolume;
+    sound.effectsVolume = next.effectsVolume;
+    sound.windVolume = next.windVolume;
+    sound.muted = next.muted;
+    sound.musicEnabled = next.musicEnabled;
+    input.lookSensitivity = next.cameraSensitivity;
+    input.movementSensitivity = next.movementSensitivity;
+    input.invertY = next.invertY;
+    input.applyTouchLayout(next.controlLayout);
+    camRig.distance = next.cameraDistance;
+    weather.setMode(next.weatherMode);
+    skyCycle.dayLength = next.dayLength;
+    if (next.lockTime && !wasTimeLocked) {
+      next.timeOfDay = skyCycle.timeOfDay;
+      preferenceStore.persist();
+    }
+    wasTimeLocked = next.lockTime;
+    skyCycle.setLocked(next.lockTime);
+    if (next.lockTime) skyCycle.setTimeOfDay(next.timeOfDay);
+  };
+  const preferences = new Settings(sound, journey, preferenceStore, {
+    onPreferencesChanged: applyPreferences,
+    onResetInput: () => input.reset(),
+    onResetJourney: () => {
+      journey.resetProgress();
+      realms.travelTo('valley', player);
+      window.setTimeout(() => location.reload(), 80);
+    },
+    onBuyTalent: kind => {
+      const rank = progress.talents[kind];
+      const cost = [40, 80, 140][rank];
+      if (rank >= 3 || progress.currency < cost) return;
+      progress.currency -= cost;
+      progress.talents[kind] = rank + 1;
+      applyTalents();
+      journey.save.persist();
+      sound.play('task');
+      journey.showMessage(`${kind[0].toUpperCase()}${kind.slice(1)} improved to rank ${rank + 1}.`);
+    },
+    onCraft: craftItem,
+    onBuySecondWind: buySecondWind,
   });
-  gui.add(settings, 'grass').onChange((v: boolean) => {
-    grass.mesh.visible = v;
-  });
-  gui.add(settings, 'foliage').onChange((v: boolean) => {
-    vegetation.group.visible = v;
-  });
-  gui.add(settings, 'fogNear', 40, 400).onChange((v: number) => {
-    (scene.fog as THREE.Fog).near = v;
-  });
-  gui.add(settings, 'fogFar', 300, 1400).onChange((v: number) => {
-    (scene.fog as THREE.Fog).far = v;
-  });
-  gui.add(settings, 'pixelRatio', 0.6, 2, 0.05).onChange((v: number) => {
-    renderer.setPixelRatio(v);
-  });
-  gui.close();
-  gui.hide();
 
   let guiVisible = false;
   window.addEventListener('keydown', (e) => {
+    const target = e.target;
+    if (preferences.paused || (target instanceof HTMLElement &&
+      (target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(target.tagName)))) return;
     if (e.code === 'KeyH') {
       guiVisible = !guiVisible;
-      gui.show(guiVisible);
       hud.hidden = !guiVisible;
     }
     if (e.code === 'KeyR') {
+      mountedAnimal = null;
+      exploration.cancelBoating();
       spawn.y = terrain.heightAt(spawn.x, spawn.z) + 1.1;
       player.teleport(spawn.x, spawn.y, spawn.z);
       camRig.snap(player.position, world, player.collider);
@@ -214,6 +440,7 @@ async function boot(): Promise<void> {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
   });
 
   // --- Warm up + verify ---------------------------------------------------
@@ -237,7 +464,19 @@ async function boot(): Promise<void> {
     frameStats,
     journey,
     preferences,
+    preferenceStore,
+    prefs,
     sound,
+    skyCycle,
+    weather,
+    realms,
+    post,
+    minimap,
+    mapMarkers,
+    exploration,
+    photo,
+    get sideQuests() { return sideQuests; },
+    get mountedAnimal() { return mountedAnimal; },
   };
 
   loader.style.opacity = '0';
@@ -245,24 +484,47 @@ async function boot(): Promise<void> {
 
   // --- Loop ---------------------------------------------------------------
   let accumulator = 0;
-  let last = performance.now();
+  let lastFrame = performance.now();
+  let lastRender = 0;
+  let nextRenderAt = 0;
   let frames = 0;
   let fpsTimer = 0;
   let fps = 0;
   let splashTimer = 0;
-
-  const sunOffset = new THREE.Vector3(60, 95, 45);
+  let adaptiveTimer = 0;
+  // Shortest RAF interval seen ≈ display vsync period. Adaptive resolution
+  // must never target faster than the panel can present frames.
+  let minRafMs = Infinity;
+  let weatherSnapshot = weather.getSnapshot();
+  const snappedFocus = new THREE.Vector3();
+  let stepDistance = 0;
+  const lastStepPos = player.position.clone();
+  let lastUiActive = performance.now();
+  let lastCamYaw = camRig.yaw;
+  let secondWindUsed = false;
+  const nearestAnimal = (): GrazerState | null => {
+    let best: GrazerState | null = null;
+    let bestSq = 12.25;
+    for (const animal of life.animals) {
+      if (Math.abs(player.position.y - (terrain.heightAt(animal.x, animal.z) + 1)) > 4) continue;
+      const dx = animal.x - player.position.x;
+      const dz = animal.z - player.position.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < bestSq) { bestSq = distSq; best = animal; }
+    }
+    return best;
+  };
 
   function frame(now: number): void {
-    const rawDt = (now - last) / 1000;
-    frameStats.record(rawDt * 1000);
-    last = now;
+    requestAnimationFrame(frame);
+    const rawDt = Math.max(0, (now - lastFrame) / 1000);
+    lastFrame = now;
+    if (rawDt > 0.002 && rawDt < 0.05) minRafMs = Math.min(minRafMs, rawDt * 1000);
     const dt = Math.min(rawDt, 0.25);
     sound.update(player.horizontalSpeed, player.flightMode === 'glide' || player.flightMode === 'fly',
-      River.contains(player.position.x, player.position.y, player.position.z), preferences.paused);
+      River.contains(player.position.x, player.position.y, player.position.z), preferences.paused, weatherSnapshot.precipitation);
     if (preferences.paused) {
       accumulator = 0;
-      requestAnimationFrame(frame);
       return;
     }
 
@@ -271,9 +533,9 @@ async function boot(): Promise<void> {
     let inWater = false;
     while (accumulator >= FIXED_DT && steps < MAX_STEPS) {
       inWater = River.contains(player.position.x, player.position.y, player.position.z);
-      player.speedMultiplier = inWater ? 0.52 : 1;
+      player.speedMultiplier = inWater ? 0.52 : mountedAnimal ? 1.7 : 1;
 
-      player.update(FIXED_DT, input, camRig.yawForMovement);
+      if (!exploration.boating) player.update(FIXED_DT, input, camRig.yawForMovement);
       world.step();
       accumulator -= FIXED_DT;
       steps++;
@@ -294,28 +556,129 @@ async function boot(): Promise<void> {
     }
     if (steps === MAX_STEPS) accumulator = 0; // drop the backlog, never spiral
 
-    syncProps();
-
-    const alpha = accumulator / FIXED_DT;
-    player.syncVisuals(alpha);
-    journey.update(dt, now * .001, input.consumeInteract());
-    journeyHud.update(journey);
-    minimap.update(dt, player, journey, preferences.mapVisible);
-    traveller.update(dt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting);
-    camRig.update(dt, input, player.position, world, player.collider);
+    // FPS limit: physics above has already consumed real elapsed time; only
+    // rendering/visual updates wait for the next allowed frame slot.
+    if (prefs.fpsLimit > 0 && now < nextRenderAt) return;
+    const renderDt = lastRender > 0 ? Math.min((now - lastRender) / 1000, 0.25) : dt;
+    lastRender = now;
+    if (prefs.fpsLimit > 0) nextRenderAt = now + 1000 / prefs.fpsLimit;
+    if (renderDt > 0) frameStats.record(renderDt * 1000);
 
     const t = now * 0.001;
+    if (input.consumePhoto() && !minimap.fullMapOpen) photo.toggle();
+    const interact = input.consumeInteract();
+    let interactUsed = false;
+    if (interact && mountedAnimal && !exploration.boating) {
+      mountedAnimal = null;
+      interactUsed = true;
+      journey.showMessage('You slip down from the grazer.');
+    } else if (interact && !exploration.boating) {
+      const target = nearestAnimal();
+      if (target) {
+        mountedAnimal = target;
+        interactUsed = true;
+        journey.showMessage('Riding — Shift to hurry. Space leaps off into a glide.');
+      }
+    }
+    const explorationResult = exploration.update(t, renderDt, player, input.moveAxis(), interact && !interactUsed);
+    interactUsed ||= explorationResult.consumed;
+    if (explorationResult.seat) {
+      player.teleport(explorationResult.seat.x, explorationResult.seat.y, explorationResult.seat.z);
+    }
+    if (mountedAnimal && player.verticalSpeed > 4) mountedAnimal = null;
+
+    syncProps();
+    const alpha = accumulator / FIXED_DT;
+    player.syncVisuals(alpha);
+    if (mountedAnimal) traveller.group.position.y += 1.0;
+    if (player.isGrounded) secondWindUsed = false;
+    else if (!secondWindUsed && progress.gear.secondWind && player.capeEnergy <= 0.01 &&
+      player.flightMode === 'fall' && player.horizontalSpeed > 2) {
+      secondWindUsed = true;
+      player.rechargeCape(0.5);
+      journey.showMessage('Second Wind! Your cape fills itself once more.');
+      sound.play('task');
+    }
+    const portalUsed = interactUsed ? false : realms.update(t, player, interact);
+    journey.update(renderDt, t, !interactUsed && !portalUsed && interact);
+    sideQuests?.update(renderDt, player.position);
+    if (currentRealm.id !== 'valley') journey.area = currentRealm.name;
+    if (progress.waypoint) {
+      const dist = Math.round(Math.hypot(player.position.x - progress.waypoint.x, player.position.z - progress.waypoint.z));
+      journey.objective += ` · Waypoint ${dist} m`;
+    }
+    journeyHud.update(journey);
+    const activeLandmark = Math.min(journey.completed, journey.landmarks.length - 1);
+    for (let i = 0; i < mapMarkers.length; i++) {
+      mapMarkers[i].active = i === activeLandmark;
+    }
+    for (let i = 0; i < journey.landmarks.length; i++) {
+      mapMarkers[i].fastTravel = progress.tasks.includes(journey.landmarks[i].id);
+    }
+    for (let i = 0; i < realms.definitions.length; i++) {
+      mapMarkers[journey.landmarks.length + i].fastTravel = progress.realmsVisited.includes(realms.definitions[i].id);
+    }
+    spiritMarker.x = journey.spiritPosition.x;
+    spiritMarker.z = journey.spiritPosition.z;
+    spiritMarker.active = journey.completed === 1;
+    waypointMarker.x = progress.waypoint?.x ?? NaN;
+    waypointMarker.z = progress.waypoint?.z ?? NaN;
+    minimap.update(renderDt, player, mapMarkers, prefs.mapVisible);
+    traveller.update(renderDt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting, exploration.boating);
+    camRig.update(renderDt, input, player.position, world, player.collider);
+
+    weatherSnapshot = weather.update(renderDt, t, player.position);
+    // Snap the shadow focus to texels so shadows do not shimmer while walking.
+    const texelNow = (shadowExtent * 2) / sun.shadow.mapSize.x;
+    snappedFocus.set(
+      Math.round(player.position.x / texelNow) * texelNow,
+      player.position.y,
+      Math.round(player.position.z / texelNow) * texelNow,
+    );
+    skyCycle.update(renderDt, weatherSnapshot, currentRealm.ambience, snappedFocus);
     const fog = scene.fog as THREE.Fog;
     river.update(t, fog);
     atmosphere.update(t, player.position);
-    life.update(t, dt, player.position);
+    life.update(t, renderDt, player.position);
+    if (mountedAnimal) {
+      const animal = mountedAnimal;
+      animal.x = player.position.x;
+      animal.z = player.position.z;
+      animal.heading = Math.atan2(-Math.cos(player.mesh.rotation.y), -Math.sin(player.mesh.rotation.y));
+      animal.mesh.position.set(animal.x, terrain.heightAt(animal.x, animal.z) + 0.02, animal.z);
+      animal.mesh.rotation.y = -animal.heading;
+      animal.mesh.rotation.z = 0;
+    }
+    recentDiscovery *= Math.exp(-renderDt * 0.5);
+    sound.musicIntensity = (currentRealm.id === 'floating' ? 1.15 : currentRealm.id === 'snow' ? 0.75 : 0.95) +
+      (player.position.y > 70 ? 0.2 : 0) + recentDiscovery * 0.4;
+    if (player.isGrounded) {
+      stepDistance += Math.hypot(player.position.x - lastStepPos.x, player.position.z - lastStepPos.z);
+      if (stepDistance > (input.running ? 3 : 2.2)) {
+        stepDistance = 0;
+        const px = player.position.x;
+        const pz = player.position.z;
+        const slope = Math.abs(terrain.heightAt(px + 1.5, pz) - terrain.heightAt(px - 1.5, pz)) +
+          Math.abs(terrain.heightAt(px, pz + 1.5) - terrain.heightAt(px, pz - 1.5));
+        sound.playFootstep(
+          River.contains(px, player.position.y, pz) ? 'water' :
+          currentRealm.id === 'snow' || player.position.y > 110 ? 'snow' :
+          slope > 1.2 ? 'rock' : 'grass',
+        );
+      }
+    } else {
+      stepDistance = 0;
+    }
+    lastStepPos.copy(player.position);
+    if (player.horizontalSpeed > 0.4 || Math.abs(camRig.yaw - lastCamYaw) > 0.002 || interact) lastUiActive = now;
+    lastCamYaw = camRig.yaw;
+    document.body.classList.toggle('ui-idle',
+      !photo.enabled && !preferences.paused && !minimap.fullMapOpen && now - lastUiActive > 5000);
     terrain.update(player.position);
     vegetation.update(player.position);
+    grass.mesh.visible = currentRealm.id === 'valley';
     grass.update(t, player.position, fog);
-    splash.update(dt);
-    const warmth = 0.5 + Math.sin(t / 150) * 0.5;
-    sun.color.setRGB(1, 0.76 + warmth * 0.12, 0.5 + warmth * 0.2);
-    sun.intensity = 1.8 + warmth * 0.35;
+    splash.update(renderDt);
     energy.value = player.capeEnergy;
     const touchMode = document.body.classList.contains('touch-mode');
     flightLabel.textContent = input.resting ? 'Resting' : player.flightMode === 'ground'
@@ -324,19 +687,10 @@ async function boot(): Promise<void> {
           ? touchMode ? 'Gliding · tap Jump / Flight to rise' : 'Gliding · tap Space to rise'
           : touchMode ? 'Hold Jump / Flight to spread your cape' : 'Hold Space to spread your cape';
 
-    // Shadow camera follows the player, snapped to shadow texels to avoid
-    // shimmering while walking.
-    const texel = (shadowExtent * 2) / sun.shadow.mapSize.x;
-    const tx = Math.round(player.position.x / texel) * texel;
-    const tz = Math.round(player.position.z / texel) * texel;
-    sun.position.set(tx + sunOffset.x, player.position.y + sunOffset.y, tz + sunOffset.z);
-    sun.target.position.set(tx, player.position.y, tz);
-    sun.target.updateMatrixWorld();
-
-    renderer.render(scene, camera);
+    post.render(scene, camera);
 
     frames++;
-    fpsTimer += rawDt;
+    fpsTimer += renderDt;
     if (fpsTimer >= 0.4) {
       fps = Math.round(frames / fpsTimer);
       frames = 0;
@@ -348,44 +702,33 @@ async function boot(): Promise<void> {
         `x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}` +
         `${player.isGrounded ? '' : ' | airborne'}`;
     }
-    requestAnimationFrame(frame);
+
+    adaptiveTimer += renderDt;
+    if (adaptiveTimer >= 2) {
+      adaptiveTimer = 0;
+      if (prefs.adaptiveResolution) {
+        const report = frameStats.report();
+        const vsyncMs = Number.isFinite(minRafMs) ? Math.min(minRafMs, 50) : 16.7;
+        const targetMs = prefs.fpsLimit > 0
+          ? Math.max(1000 / prefs.fpsLimit, vsyncMs)
+          : Math.min(Math.max(vsyncMs, 8), 33);
+        if (report.samples >= 60) {
+          let next = adaptiveScale;
+          if (report.p95Ms > targetMs * 1.55) next = Math.max(0.55, adaptiveScale - 0.1);
+          else if (report.p95Ms < targetMs * 1.05) next = Math.min(1, adaptiveScale + 0.05);
+          if (next !== adaptiveScale) {
+            adaptiveScale = next;
+            applyPixelRatio();
+          }
+          frameStats.reset();
+        }
+      } else {
+        frameStats.reset();
+      }
+    }
   }
 
   requestAnimationFrame(frame);
-}
-
-/** Sky dome with a vertical gradient - cheap and matches the fog colour. */
-function buildSky(): THREE.Mesh {
-  const material = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    toneMapped: false,
-    uniforms: {
-      topColor: { value: SKY_TOP },
-      bottomColor: { value: HORIZON },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 topColor;
-      uniform vec3 bottomColor;
-      varying vec3 vDir;
-      void main() {
-        float h = clamp(vDir.y * 1.15 + 0.12, 0.0, 1.0);
-        gl_FragColor = vec4(mix(bottomColor, topColor, pow(h, 0.85)), 1.0);
-        #include <colorspace_fragment>
-      }
-    `,
-  });
-
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(3000, 24, 16), material);
-  mesh.name = 'sky';
-  return mesh;
 }
 
 /** A handful of dynamic crates/stones: proof that Rapier bodies are alive. */

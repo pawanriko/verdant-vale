@@ -9,8 +9,13 @@ export class Soundscape {
   private nextNote = 0;
   private note = 0;
   volume = .55;
+  musicVolume = .3;
+  effectsVolume = .4;
+  windVolume = 1;
+  musicIntensity = 1;
   muted = false;
   musicEnabled = true;
+  private noiseBuffer?: AudioBuffer;
   private paused = false;
 
   constructor() {
@@ -42,6 +47,7 @@ export class Soundscape {
         this.wind.gain.value = .025;
         this.wind.connect(this.master);
         const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+        this.noiseBuffer = buffer;
         const data = buffer.getChannelData(0);
         let seed = 919, previous = 0;
         for (let i = 0; i < data.length; i++) {
@@ -62,13 +68,18 @@ export class Soundscape {
     }
     if (this.context.state === 'suspended' && !document.hidden) await this.context.resume().catch(() => {});
   }
-  update(speed: number, flying: boolean, nearWater: boolean, paused = false): void {
+  update(speed: number, flying: boolean, nearWater: boolean, paused = false, rainIntensity = 0): void {
     this.paused = paused;
     const ctx = this.context;
-    if (!ctx || !this.master || !this.wind || !this.music) return;
+    if (!ctx || !this.master || !this.wind || !this.music || !this.effects) return;
     this.master.gain.setTargetAtTime(this.muted || this.paused ? 0 : this.volume * this.volume, ctx.currentTime, .08);
-    this.music.gain.setTargetAtTime(this.musicEnabled ? .3 : 0, ctx.currentTime, .15);
-    this.wind.gain.setTargetAtTime(.025 + (nearWater ? .05 : 0) + (flying ? Math.min(speed / 80, .14) : 0), ctx.currentTime, .5);
+    const intensity = Math.min(1.6, Math.max(0.3, this.musicIntensity));
+    this.music.gain.setTargetAtTime(this.musicEnabled ? this.musicVolume * (0.55 + 0.45 * intensity) : 0, ctx.currentTime, .15);
+    this.effects.gain.setTargetAtTime(this.effectsVolume, ctx.currentTime, .1);
+    this.wind.gain.setTargetAtTime(
+      (0.025 + (nearWater ? 0.05 : 0) + rainIntensity * 0.09 + (flying ? Math.min(speed / 80, 0.14) : 0)) * this.windVolume,
+      ctx.currentTime, .5,
+    );
     if (ctx.state !== 'running' || paused || this.nextNote > ctx.currentTime) return;
     // An original slow pentatonic sequence; no reference melody.
     const notes = [196, 293.66, 246.94, 392, 329.63, 246.94, 293.66, 220];
@@ -76,6 +87,51 @@ export class Soundscape {
     if (this.note % 4 === 0) this.tone(98, 6.5, .09, this.music, 'sine');
     this.nextNote = ctx.currentTime + 2.4;
   }
+  playThunder(): void {
+    const ctx = this.context;
+    if (!ctx || !this.effects || !this.noiseBuffer || ctx.state !== 'running' || this.muted) return;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer;
+    source.playbackRate.value = 0.35;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(420, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(70, ctx.currentTime + 1.6);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.65, ctx.currentTime + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.9);
+    source.connect(filter).connect(gain).connect(this.effects);
+    source.start();
+    source.stop(ctx.currentTime + 2);
+    source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
+  }
+
+  playFootstep(surface: 'grass' | 'rock' | 'snow' | 'water'): void {
+    const ctx = this.context;
+    if (!ctx || !this.effects || !this.noiseBuffer || ctx.state !== 'running' || this.muted) return;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer;
+    const profile = {
+      grass: { rate: 0.8, freq: 700, gain: 0.16 },
+      rock: { rate: 1.4, freq: 1900, gain: 0.13 },
+      snow: { rate: 0.5, freq: 420, gain: 0.12 },
+      water: { rate: 1.1, freq: 1200, gain: 0.2 },
+    }[surface];
+    source.playbackRate.value = profile.rate;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = profile.freq;
+    filter.Q.value = 0.8;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(profile.gain, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.12);
+    source.connect(filter).connect(gain).connect(this.effects);
+    source.start();
+    source.stop(ctx.currentTime + 0.16);
+    source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
+  }
+
   play(event: JourneyEvent): void {
     if (!this.effects || !this.context || this.context.state !== 'running') return;
     const notes = event === 'light' ? [659.25] : event === 'bell' ? [196, 392, 587.33] : [392, 493.88, 587.33];

@@ -5,8 +5,10 @@ cape flight and a painterly valley. Gather light, restore four wind gardens,
 and wander freely. There is no combat, no enemies and no death. All character,
 world, music-like tones, wind and effects are original procedural content.
 
-> **Status:** playable flight/progression slice. See [`docs/PLAN.md`](docs/PLAN.md)
-> for the design and [`docs/WORLD-ROUTE.md`](docs/WORLD-ROUTE.md) for the route.
+> **Status:** Android-first playable build — flight, four realms, day/night,
+> weather, live/full map, characters/customisation and full settings. See
+> [`docs/PLAN.md`](docs/PLAN.md), [`docs/WORLD-ROUTE.md`](docs/WORLD-ROUTE.md)
+> and [`docs/ANDROID.md`](docs/ANDROID.md).
 
 ## Run it
 
@@ -17,6 +19,9 @@ npm run build    # TypeScript + production bundle
 npm run preview  # Serve the production build locally
 npm test         # Player, terrain/grass and save tests
 ```
+
+Android (Capacitor): see [`docs/ANDROID.md`](docs/ANDROID.md) — first run
+`npm run cap:add` on a machine with JDK 17 + Android SDK, then `npm run cap:sync`.
 
 Controls: **click** to capture the mouse, **WASD** move, **Shift** run,
 **Space** jump / hold to glide / tap in air to flap, **E** interact,
@@ -35,6 +40,16 @@ on coarse-pointer devices and can be forced locally with `?touch=1`.
 Golden light also recharges the cape. Landing and resting always restore it,
 so an exhausted flight simply becomes a gentle descent and another route.
 
+Step through the glowing portal rings to travel between four realms on the
+same heightfield: Verdant Vale, Frostmere (snow/ice lake), Sunfall Dunes
+(desert oasis) and the Skyroot Isles (floating islands). Press **E** / tap
+Interact at a portal to travel onward; your current realm is saved.
+
+Beyond the main path, the valley hides five kindleable shrines with pillars
+of light, four lore notes, three ruined courts with painted murals, a hidden
+cave, a trader village with a forge, rare loot, a sailboat on the river and
+rideable grazers. Nothing is timed and nothing can be lost — wander freely.
+
 ## What is built
 
 - **World** — a 1 km × 1 km seeded heightfield with a mountain ring, meandering
@@ -42,56 +57,101 @@ so an exhausted flight simply becomes a gentle descent and another route.
 - **Terrain LOD** — chunked distance levels with seam skirts. Near detail and
   the full-resolution Rapier collider remain aligned.
 - **Life** — instanced pines, broadleaf trees, shrubs and rocks; terrain-rooted
-  instanced grass and flowers; a spring/waterfall; birds, drifting pollen,
-  fly-through billboard clouds and slowly changing warm light.
+  instanced grass and flowers; a spring/waterfall and fountains; birds,
+  wandering grazers, drifting pollen and fly-through billboard clouds.
+- **Sky & weather** — full day/night cycle (sun/moon discs, stars, dusk glow)
+  and smooth weather transitions: clear, cloudy, rain, fog, snow and
+  thunderstorms with lightning. Auto-forecast cycles conditions on its own.
+- **Realms** — portal travel to Snow (frozen lake, icebergs), Desert (dunes,
+  cacti, oasis) and Floating Isles, each with its own fog/sky/light ambience.
 - **Movement and flight** — fixed-step kinematic Rapier controller with slope
-  handling, coyote time and jump buffering; cape energy, glide, flap, wind,
-  momentum, safe exhaustion and rest/recharge.
+  handling, coyote time and jump buffering; cape energy, glide, flap, dash
+  (F / Dash button), wind, momentum, safe exhaustion and rest/recharge.
+  Rideable grazers (Interact near one), a sailboat you board at the dock and
+  steer along the river, and stepping-stone crossings give slower travellers
+  more ways across the world.
 - **Character** — an original procedural hooded traveller with articulated
   limbs and a deforming seven-petal cape. Idle, walk, run, jump, glide, fly,
-  land, collect and sit/rest poses blend from movement state.
+  land, collect and sit/rest poses blend from movement state. Four selectable
+  characters (Sprout, Wanderer, Starling, Stonekeeper), outfit/hair colours,
+  accessories (leaf crown, lantern, scarf, staff) and unlockable cape colours.
 - **Camera** — pointer-lock third-person orbit with smoothing and physics
   collision (touch devices use drag look).
-- **Progress** — versioned `localStorage` for collected lights, ordered task
-  completion, selected cape and settings. Corrupt or unavailable storage falls
-  back safely to defaults.
-- **Audio** — gesture-started procedural wind and soft original tones, with
-  volume, mute and music controls. No audio files or external services.
+- **Progress** — versioned `localStorage` (schema v2) for collected lights,
+  ordered tasks, cape, traveller profile/name, current realm and all settings.
+  Corrupt or unavailable storage falls back safely to defaults.
+- **Graphics pipeline** — optional HDR bloom + colour-grade post chain
+  (Natural/Golden/Vivid/Dusk/Mono), ACES tone mapping, soft shadows that follow
+  the player, and painterly fog matched to the sky per realm/weather/time.
+- **Audio** — gesture-started procedural wind/rain, soft original tones that
+  swell with altitude, realm and discoveries, surface footsteps (grass, rock,
+  snow, water), thunder, and separate master/music/effects/wind volumes.
 - **Interface** — cape-energy meter, light/task count, current area/objective,
-  minimap, settings, loading screen and touch joystick/buttons.
+  a live minimap with coordinates and a facing arrow plus a full-screen map,
+  a full settings suite (below), loading screen and touch controls. The HUD
+  fades away after 5 idle seconds for a clean exploration view.
+- **Live map** — minimap redraws ~12×/s with your position, direction arrow,
+  coordinates and markers; tap it (or the Map button) for the full map with a
+  100 m grid, river, landmarks and portal locations. Tap anywhere on the full
+  map to set a waypoint (ring marker + distance in the objective), or tap an
+  unlocked landmark/portal marker to fast-travel there.
+- **Exploration & secrets** — 5 shrines with light beams, 4 readable lore
+  notes, 3 ruin courts with murals, a hidden cave, a fountain village with
+  NPCs, a vendor and a forge, plus 10 material loot pickups (feathers, blooms,
+  river stones) scattered off the main path.
+- **Side quests & races** — optional unhurried tasks (read notes, kindle
+  shrines, explore, gather light) and a golden-ring wind race with a personal
+  best; no timers, no fail states.
+- **Progression** — XP/levels, sunshard currency, crafting materials, three
+  talent lines (Swift Stride, Great Wings, Deep Light), forge-crafted Wind
+  Charm and Stone Boots, a purchasable Second Wind, and a vendor-sold Comet cape.
+- **Photo mode** — dedicated Photo button hides all HUD chrome; orbit/zoom the
+  camera, cycle colour-grade filters, and capture/save PNG shots.
+- **Settings** — graphics presets (Balanced/High/Ultra), FPS limits
+  (Display/60/90/120/144), render resolution + adaptive resolution, shadows,
+  bloom strength, colour grade, weather mode, time lock/day length, camera and
+  movement sensitivity, invert-Y, camera distance, per-bus audio volumes,
+  touch handedness/size/opacity/position, traveller profile and cape, and a
+  guarded journey reset.
 
 ## Performance notes
 
 The production bundle is about 5.0 MB minified (1.84 MB gzip), dominated by
 Three.js and Rapier WASM; there are no texture or model downloads.
 
-Measured during development on an Intel HD 4000 laptop, the terrain/grass LOD
-reduced typical views from roughly 295k triangles to about 75k–109k, usually
-with 51–65 draw calls. This is **not** a Dimensity benchmark: real-phone frame
-pacing still needs hardware testing. The Balanced/mobile quality setting lowers
-pixel ratio, shadow resolution, terrain detail and grass count.
+Measured during development on an Intel HD 4000 laptop (earlier build), the
+terrain/grass LOD reduced typical views from roughly 295k triangles to about
+75k–109k, usually with 51–65 draw calls. The current build adds day/night,
+weather, realms and optional bloom; Balanced preset bypasses the post chain
+entirely for weaker phones. FPS limits (60/90/120/144) and adaptive resolution
+are built in, but **no phone FPS claim is made yet**: the headless Android QA
+proved function with zero console errors, not frame rate. Test on real
+120/144 Hz hardware and tune presets from measured frame times
+(see `docs/ANDROID.md`).
 
 ## Project layout
 
 ```text
-src/core/       noise, input, touch, save, frame statistics
-src/world/      terrain, river, vegetation, grass, atmosphere, waterfall life
-src/gameplay/   player physics, camera, procedural traveller
+src/core/       noise, input, touch, save v2, preferences, frame statistics
+src/world/      terrain, river, vegetation, grass, atmosphere, waterfall life,
+                sky cycle, weather, portal realms, post-processing (bloom/grade)
+src/gameplay/   player physics, camera, procedural traveller + variants
 src/tasks/      light seeds, landmarks, spirit escort and progression
-src/audio/      procedural wind and tones
-src/ui/         journey HUD, settings, minimap and touch styling
+src/audio/      procedural wind/rain/thunder and tones, separate volume buses
+src/ui/         journey HUD, full settings, live minimap/full map, touch styling
 src/vfx/        pooled splash particles
-tests/          Rapier, terrain/grass and save tests
-artifacts/      progress log and browser evidence/screenshots
-docs/           plan, route and optional performance-review prompt
+tests/          Rapier, terrain/grass, save/profile and preference tests
+artifacts/      progress log, Android QA script, evidence and screenshots
+docs/           plan, route, Android build guide, performance-review prompt
 ```
 
 ## Remaining work
 
-- Test on actual mid-range Android hardware and tune quality tiers from frame
-  times rather than estimates.
+- Build the Capacitor Android project on a machine with JDK 17 + Android SDK
+  (`npm run cap:add` once, then `npm run cap:sync`) and test on real phones —
+  especially 120/144 Hz frame pacing and thermal behaviour.
+- Tune Balanced/High/Ultra presets from measured on-device frame times.
 - Add proper PWA manifest/service-worker caching before distributing a link.
-- Consider a Capacitor wrapper only after the browser version is polished.
 - Expand authored landmarks, spirit behaviour, cosmetics and ambient events.
 - Record/listen-test audio loudness on speakers and headphones.
 

@@ -36,6 +36,11 @@ export class Player {
   private facing = 0;
   private energy = 1;
   private mode: FlightMode = 'fall';
+  private dashCooldown = 0;
+  private dashAirUsed = false;
+  private dashTime = 0;
+  private dashDirX = 0;
+  private dashDirZ = -1;
 
   get capeEnergy(): number { return this.energy; }
   get flightMode(): FlightMode { return this.mode; }
@@ -130,6 +135,28 @@ export class Player {
     if (!this.grounded) {
       this.velocity.x += this.tuning.windX * dt;
       this.velocity.z += this.tuning.windZ * dt;
+    }
+
+    // Dash (F / touch): a short burst along wish or facing direction.
+    this.dashCooldown -= dt;
+    if (this.grounded) this.dashAirUsed = false;
+    const dashPressed = typeof input.consumeDash === 'function' ? input.consumeDash() : false;
+    if (dashPressed && this.dashCooldown <= 0 && (this.grounded || !this.dashAirUsed)) {
+      const dirX = hasInput ? wish.x : -Math.sin(this.facing);
+      const dirZ = hasInput ? wish.z : -Math.cos(this.facing);
+      this.velocity.x += dirX * 7.5;
+      this.velocity.z += dirZ * 7.5;
+      this.dashDirX = dirX;
+      this.dashDirZ = dirZ;
+      this.dashTime = 0.22;
+      this.dashCooldown = 1.0;
+      if (!this.grounded) this.dashAirUsed = true;
+    } else if (this.dashTime > 0) {
+      // Hold dash velocity briefly so the burst reads as a dash, not a nudge
+      // that ground friction immediately eats.
+      this.dashTime -= dt;
+      this.velocity.x = this.dashDirX * 11;
+      this.velocity.z = this.dashDirZ * 11;
     }
     const horizontal = Math.hypot(this.velocity.x, this.velocity.z);
     if (horizontal > this.tuning.maxHorizontalSpeed) {

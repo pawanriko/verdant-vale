@@ -1,0 +1,11 @@
+{
+  "appId": "com.verdantvale.game",
+  "appName": "Verdant Vale",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0e1a12"
+  }
+}
