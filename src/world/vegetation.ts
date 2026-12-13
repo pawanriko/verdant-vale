@@ -49,7 +49,7 @@ function mulberry32(seed: number): () => number {
 export class Vegetation {
   readonly group = new THREE.Group();
 
-  private readonly meshes: { mesh: THREE.InstancedMesh; cx: number; cz: number }[] = [];
+  private readonly meshes: { mesh: THREE.InstancedMesh; cx: number; cz: number; count: number }[] = [];
   private readonly kinds: Record<Kind, Placed[]> = {
     pine: [],
     broadleaf: [],
@@ -103,7 +103,7 @@ export class Vegetation {
       if (inWater) continue;
 
       if (slope > 0.9) {
-        this.add('rock', x, h, z, rand, 0.5, 2.6);
+        if (rand() < 0.22) this.add('rock', x, h, z, rand, 0.5, 2.6);
         continue;
       }
       if (toRiver < 26 && h < 2.5) {
@@ -208,7 +208,7 @@ export class Vegetation {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
       this.group.add(mesh);
-      this.meshes.push({ mesh, cx, cz });
+      this.meshes.push({ mesh, cx, cz, count: items.length });
     }
   }
 
@@ -216,6 +216,13 @@ export class Vegetation {
 
   /** Call once per frame with the player position. Cheap when nothing changed. */
   update(playerPos: THREE.Vector3): void {
+    for (const item of this.meshes) {
+      const x = item.cx * CHUNK - MAP + CHUNK / 2;
+      const z = item.cz * CHUNK - MAP + CHUNK / 2;
+      const distance = Math.hypot(x - playerPos.x, z - playerPos.z);
+      item.mesh.visible = distance < 650;
+      item.mesh.count = Math.ceil(item.count * (distance > 420 ? 0.25 : distance > 280 ? 0.6 : 1));
+    }
     const cx = Math.floor((playerPos.x + MAP) / CHUNK);
     const cz = Math.floor((playerPos.z + MAP) / CHUNK);
     const key = `${cx},${cz}`;
@@ -313,10 +320,10 @@ function buildPine(): THREE.BufferGeometry {
   const trunk = paint(new THREE.CylinderGeometry(0.16, 0.24, 2.4, 4, 1), '#4a3524');
   trunk.translate(0, 1.2, 0);
 
-  const coneA = paint(new THREE.ConeGeometry(1.5, 2.6, 6, 1), '#2f5233');
+  const coneA = paint(new THREE.ConeGeometry(1.5, 2.6, 7, 1), '#527969');
   coneA.translate(0, 2.6, 0);
 
-  const coneB = paint(new THREE.ConeGeometry(1.05, 2.2, 6, 1), '#3a6140');
+  const coneB = paint(new THREE.ConeGeometry(1.05, 2.2, 7, 1), '#759477');
   coneB.translate(0, 4.0, 0);
 
   return mergeOrThrow([trunk, coneA, coneB], 'pine');
@@ -326,15 +333,21 @@ function buildBroadleaf(): THREE.BufferGeometry {
   const trunk = paint(new THREE.CylinderGeometry(0.18, 0.3, 2.0, 4, 1), '#513a26');
   trunk.translate(0, 1.0, 0);
 
-  const crown = paint(new THREE.IcosahedronGeometry(1.75, 0), '#4c7a3a');
+  const crown = paint(new THREE.IcosahedronGeometry(1.75, 0), '#8fa477');
   crown.scale(1.15, 0.95, 1.15);
   crown.translate(0, 3.1, 0);
 
-  return mergeOrThrow([trunk, crown], 'broadleaf');
+  const left = paint(new THREE.IcosahedronGeometry(1.1, 0), '#78946f');
+  left.scale(1.1, 0.75, 1);
+  left.translate(-1.1, 2.5, 0.2);
+  const right = paint(new THREE.IcosahedronGeometry(1.25, 0), '#a4b985');
+  right.scale(1.1, 0.8, 1);
+  right.translate(0.9, 3.0, -0.3);
+  return mergeOrThrow([trunk, crown, left, right], 'broadleaf');
 }
 
 function buildShrub(): THREE.BufferGeometry {
-  const a = paint(new THREE.IcosahedronGeometry(0.75, 0), '#3f6b34');
+  const a = paint(new THREE.IcosahedronGeometry(0.75, 0), '#79986b');
   a.scale(1.2, 0.8, 1.2);
   a.translate(0, 0.55, 0);
   return a;

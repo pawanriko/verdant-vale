@@ -2,31 +2,18 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { Input } from '../core/input.ts';
 import { clamp } from '../core/noise.ts';
+import defaults from './player-tuning.json' with { type: 'json' };
 
-export interface PlayerTuning {
-  walkSpeed: number;
-  runSpeed: number;
-  groundAccel: number;
-  airAccel: number;
-  gravity: number;
-  jumpVelocity: number;
-  coyoteTime: number;
-  turnSpeed: number;
-}
+export type PlayerTuning = typeof defaults;
+export type FlightMode = 'ground' | 'fall' | 'glide' | 'fly';
 
-const DEFAULTS: PlayerTuning = {
-  walkSpeed: 4.4,
-  runSpeed: 7.4,
-  groundAccel: 13,
-  airAccel: 2.6,
-  gravity: 26,
-  jumpVelocity: 8.6, // ≈ 1.42 m apex
-  coyoteTime: 0.12,
-  turnSpeed: 12,
+/** Phase 1 approved cape rules. Every state may land; only powered air states use energy. */
+export const FLIGHT_TRANSITIONS: Record<FlightMode, readonly FlightMode[]> = {
+  ground: ['ground', 'fall', 'glide', 'fly'],
+  fall: ['ground', 'fall', 'glide', 'fly'],
+  glide: ['ground', 'fall', 'glide', 'fly'],
+  fly: ['ground', 'fall', 'glide', 'fly'],
 };
-
-const RADIUS = 0.35;
-const HALF_HEIGHT = 0.55; // total capsule height = 1.8 m
 
 /**
  * Kinematic character controller on top of Rapier.
@@ -41,12 +28,25 @@ export class Player {
   readonly controller: RAPIER.KinematicCharacterController;
   readonly mesh: THREE.Group;
 
-  readonly tuning: PlayerTuning = { ...DEFAULTS };
+  readonly tuning: PlayerTuning = { ...defaults };
 
   private velocity = new THREE.Vector3();
   private grounded = false;
-  private timeSinceGrounded = 0;
+  private timeSinceGrounded = Infinity;
   private facing = 0;
+  private energy = 1;
+  private mode: FlightMode = 'fall';
+
+  get capeEnergy(): number { return this.energy; }
+  get flightMode(): FlightMode { return this.mode; }
+  /** Normalized energy units; negative/non-finite requests cannot drain or corrupt it. */
+  rechargeCape(amount: number): void {
+    if (Number.isFinite(amount) && amount > 0) this.energy = clamp(this.energy + amount, 0, 1);
+  }
+
+  private setMode(mode: FlightMode): void {
+    if (FLIGHT_TRANSITIONS[this.mode].includes(mode)) this.mode = mode;
+  }
 
   /** External movement modifier: water slows the character, mud could later. */
   speedMultiplier = 1;
@@ -72,17 +72,17 @@ export class Player {
     );
 
     this.collider = world.createCollider(
-      RAPIER.ColliderDesc.capsule(HALF_HEIGHT, RADIUS).setFriction(0.4),
+      RAPIER.ColliderDesc.capsule(this.tuning.halfHeight, this.tuning.radius).setFriction(this.tuning.friction),
       this.body,
     );
 
-    const controller = world.createCharacterController(0.02);
-    controller.enableAutostep(0.42, 0.25, true);
-    controller.enableSnapToGround(0.5);
-    controller.setMaxSlopeClimbAngle((52 * Math.PI) / 180);
-    controller.setMinSlopeSlideAngle((36 * Math.PI) / 180);
+    const controller = world.createCharacterController(this.tuning.controllerOffset);
+    controller.enableAutostep(this.tuning.stepHeight, this.tuning.stepWidth, true);
+    controller.enableSnapToGround(this.tuning.snapDistance);
+    controller.setMaxSlopeClimbAngle((this.tuning.maxClimbDegrees * Math.PI) / 180);
+    controller.setMinSlopeSlideAngle((this.tuning.minSlideDegrees * Math.PI) / 180);
     controller.setApplyImpulsesToDynamicBodies(true);
-    controller.setCharacterMass(78);
+    controller.setCharacterMass(this.tuning.mass);
     this.controller = controller;
 
     this.prevPosition.copy(spawn);
@@ -99,6 +99,7 @@ export class Player {
 
   /** Called once per fixed step, before world.step(). */
   update(dt: number, input: Input, cameraYaw: number): void {
+    if (!Number.isFinite(dt) || dt <= 0) return;
     this.prevPosition.copy(this.currPosition);
 
     // Camera-relative movement basis.
@@ -112,32 +113,54 @@ export class Player {
       .addScaledVector(forward, axis.y)
       .addScaledVector(right, axis.x);
 
-    const hasInput = wish.lengthSq() > 0.0001;
-    if (hasInput) wish.normalize();
+    const hasInput = wish.lengthSq() > this.tuning.movementThreshold;
+    const powered = !this.grounded && input.jumpHeldDown && this.energy > 0;
 
-    const speed = (input.running ? this.tuning.runSpeed : this.tuning.walkSpeed) * this.speedMultiplier;
+    const speed = (powered ? this.tuning.glideSpeed :
+      input.running ? this.tuning.runSpeed : this.tuning.walkSpeed) * this.speedMultiplier;
     const accel = this.grounded ? this.tuning.groundAccel : this.tuning.airAccel;
 
     // Exponential approach keeps acceleration framerate independent.
     const blend = 1 - Math.exp(-accel * dt);
     const targetX = wish.x * speed;
     const targetZ = wish.z * speed;
-    this.velocity.x += (targetX - this.velocity.x) * (hasInput ? blend : 1 - Math.exp(-accel * 1.6 * dt));
-    this.velocity.z += (targetZ - this.velocity.z) * (hasInput ? blend : 1 - Math.exp(-accel * 1.6 * dt));
+    const drag = this.grounded ? accel * this.tuning.groundDragMultiplier : this.tuning.airDrag;
+    this.velocity.x += (targetX - this.velocity.x) * (hasInput ? blend : 1 - Math.exp(-drag * dt));
+    this.velocity.z += (targetZ - this.velocity.z) * (hasInput ? blend : 1 - Math.exp(-drag * dt));
+    if (!this.grounded) {
+      this.velocity.x += this.tuning.windX * dt;
+      this.velocity.z += this.tuning.windZ * dt;
+    }
+    const horizontal = Math.hypot(this.velocity.x, this.velocity.z);
+    if (horizontal > this.tuning.maxHorizontalSpeed) {
+      this.velocity.x *= this.tuning.maxHorizontalSpeed / horizontal;
+      this.velocity.z *= this.tuning.maxHorizontalSpeed / horizontal;
+    }
 
     // Gravity + coyote time.
     this.timeSinceGrounded = this.grounded ? 0 : this.timeSinceGrounded + dt;
     const canJump =
       this.grounded || this.timeSinceGrounded <= this.tuning.coyoteTime;
 
-    if (input.consumeJump() && canJump) {
+    let launched = false;
+    if (canJump && input.consumeJump()) {
       this.velocity.y = this.tuning.jumpVelocity;
       this.grounded = false;
       this.timeSinceGrounded = Infinity;
-    } else {
-      this.velocity.y -= this.tuning.gravity * dt;
+      launched = true;
+    } else if (!canJump && this.energy >= this.tuning.flapCost && input.consumeJump()) {
+      this.velocity.y = Math.max(0, this.velocity.y) + this.tuning.flapVelocity;
+      this.energy = Math.max(0, this.energy - this.tuning.flapCost);
+      launched = true;
     }
-    this.velocity.y = Math.max(this.velocity.y, -55);
+    const gliding = !this.grounded && input.jumpHeldDown && this.energy > 0;
+    if (!launched) this.velocity.y -= (gliding ? this.tuning.glideGravity : this.tuning.gravity) * dt;
+    if (gliding) this.energy = Math.max(0, this.energy - this.tuning.glideDrain * dt);
+    this.velocity.y = clamp(this.velocity.y,
+      -(gliding && this.energy > 0 ? this.tuning.glideFallSpeed : this.tuning.maxFallSpeed),
+      this.tuning.maxRiseSpeed);
+    this.setMode(this.grounded ? 'ground' :
+      gliding && this.energy > 0 ? (this.velocity.y > 0 ? 'fly' : 'glide') : 'fall');
 
     const desired = {
       x: this.velocity.x * dt,
@@ -149,21 +172,37 @@ export class Player {
     const moved = this.controller.computedMovement();
 
     // Cancel velocity that the controller refused to apply (walls, ceilings).
-    if (Math.abs(moved.x) < Math.abs(desired.x) * 0.5) this.velocity.x *= 0.4;
-    if (Math.abs(moved.z) < Math.abs(desired.z) * 0.5) this.velocity.z *= 0.4;
-    if (desired.y > 0 && moved.y < desired.y * 0.5) this.velocity.y = 0;
+    if (Math.abs(moved.x) < Math.abs(desired.x) * this.tuning.collisionThreshold) this.velocity.x *= this.tuning.collisionDamping;
+    if (Math.abs(moved.z) < Math.abs(desired.z) * this.tuning.collisionThreshold) this.velocity.z *= this.tuning.collisionDamping;
+    if (desired.y > 0 && moved.y < desired.y * this.tuning.collisionThreshold) this.velocity.y = 0;
 
     const t = this.body.translation();
     const next = { x: t.x + moved.x, y: t.y + moved.y, z: t.z + moved.z };
+    for (const axis of ['x', 'z'] as const) {
+      next[axis] = clamp(next[axis], -this.tuning.worldBoundary, this.tuning.worldBoundary);
+      if (Math.abs(next[axis]) >= this.tuning.worldBoundary && next[axis] * this.velocity[axis] > 0) {
+        this.velocity[axis] = 0;
+      }
+    }
+    if (next.y >= this.tuning.maxAltitude) {
+      next.y = this.tuning.maxAltitude;
+      this.velocity.y = Math.min(0, this.velocity.y);
+    }
     this.body.setNextKinematicTranslation(next);
     this.currPosition.set(next.x, next.y, next.z);
 
     this.grounded = this.controller.computedGrounded();
     if (this.grounded && this.velocity.y < 0) this.velocity.y = 0;
+    if (this.grounded) {
+      this.setMode('ground');
+      this.rechargeCape((input.resting && !hasInput ? this.tuning.restRecharge : this.tuning.groundRecharge) * dt);
+    } else if (this.mode === 'fly' && this.velocity.y <= 0) {
+      this.setMode(this.energy > 0 && input.jumpHeldDown ? 'glide' : 'fall');
+    }
 
     // Face the direction of travel.
     const hs = Math.hypot(this.velocity.x, this.velocity.z);
-    if (hs > 0.4) {
+    if (hs > this.tuning.facingThreshold) {
       const target = Math.atan2(-this.velocity.x, -this.velocity.z);
       let delta = target - this.facing;
       delta = Math.atan2(Math.sin(delta), Math.cos(delta));
@@ -186,9 +225,16 @@ export class Player {
   }
 
   teleport(x: number, y: number, z: number): void {
+    if (![x, y, z].every(Number.isFinite)) return;
+    x = clamp(x, -this.tuning.worldBoundary, this.tuning.worldBoundary);
+    z = clamp(z, -this.tuning.worldBoundary, this.tuning.worldBoundary);
+    y = Math.min(y, this.tuning.maxAltitude);
     this.body.setTranslation({ x, y, z }, true);
     this.currPosition.set(x, y, z);
     this.prevPosition.set(x, y, z);
     this.velocity.set(0, 0, 0);
+    this.grounded = false;
+    this.timeSinceGrounded = Infinity;
+    this.setMode('fall');
   }
 }

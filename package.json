@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/player.test.ts tests/terrain.test.ts tests/save.test.ts"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

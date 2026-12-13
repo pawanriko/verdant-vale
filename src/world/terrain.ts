@@ -14,16 +14,18 @@ export interface TerrainOptions {
 /**
  * Heightfield terrain.
  *
- * One sampling grid drives BOTH the visual mesh and the Rapier collider, so the
- * player never floats above or sinks into the ground. The collision heightfield
- * can be coarser than the mesh later (Phase 1) if profiling needs it.
+ * One sampling grid drives near visuals and the full-detail Rapier collider.
+ * Distant render chunks subsample that grid; collision is never simplified.
  */
 export class Terrain {
   readonly size: number;
   readonly resolution: number;
   readonly cellSize: number;
   readonly heights: Float32Array;
-  readonly mesh: THREE.Mesh;
+  readonly mesh: THREE.Group;
+  private chunks: Array<{ mesh: THREE.Mesh; levels: THREE.BufferGeometry[]; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  private quality: 'low' | 'high' = 'high';
+  private focus = new THREE.Vector3();
 
   private readonly noise: Noise2D;
 
@@ -33,7 +35,103 @@ export class Terrain {
     this.cellSize = this.size / this.resolution;
     this.noise = new Noise2D(options.seed ?? 20261313);
     this.heights = this.sampleGrid();
-    this.mesh = this.buildMesh();
+    const source = this.buildMesh();
+    this.mesh = this.buildChunks(source);
+    source.geometry.dispose();
+    this.update(this.findSpawn());
+  }
+
+  setQuality(quality: 'low' | 'high'): void {
+    this.quality = quality;
+    this.update(this.focus);
+  }
+
+  /** Phase 2: visual LOD only; the full-resolution collider never changes. */
+  update(playerPosition: THREE.Vector3): void {
+    this.focus.copy(playerPosition);
+    for (const chunk of this.chunks) {
+      const dx = Math.max(chunk.minX - playerPosition.x, 0, playerPosition.x - chunk.maxX);
+      const dz = Math.max(chunk.minZ - playerPosition.z, 0, playerPosition.z - chunk.maxZ);
+      const distance = Math.hypot(dx, dz);
+      const near = this.quality === 'low' ? 65 : 95;
+      const mid = this.quality === 'low' ? 180 : 260;
+      const level = distance < near ? 0 : distance < mid ? 1 : this.quality === 'low' ? 3 : 2;
+      chunk.mesh.geometry = chunk.levels[level];
+    }
+  }
+
+  private buildChunks(source: THREE.Mesh): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'terrain';
+    const cells = Math.ceil(this.resolution / 4);
+    const n = this.resolution + 1;
+    const sourcePosition = source.geometry.getAttribute('position');
+    const sourceNormal = source.geometry.getAttribute('normal');
+    const sourceColor = source.geometry.getAttribute('color');
+    for (let z0 = 0; z0 < this.resolution; z0 += cells) {
+      for (let x0 = 0; x0 < this.resolution; x0 += cells) {
+        const x1 = Math.min(x0 + cells, this.resolution);
+        const z1 = Math.min(z0 + cells, this.resolution);
+        const levels = [1, 4, 8, 16].map((stride) => {
+          const xs: number[] = [], zs: number[] = [];
+          for (let x = x0; x < x1; x += stride) xs.push(x);
+          for (let z = z0; z < z1; z += stride) zs.push(z);
+          xs.push(x1); zs.push(z1);
+          const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [];
+          for (const z of zs) for (const x of xs) {
+            const v = z * n + x;
+            positions.push(sourcePosition.getX(v), sourcePosition.getY(v), sourcePosition.getZ(v));
+            normals.push(sourceNormal.getX(v), sourceNormal.getY(v), sourceNormal.getZ(v));
+            colors.push(sourceColor.getX(v), sourceColor.getY(v), sourceColor.getZ(v));
+          }
+          const width = xs.length;
+          for (let z = 0; z < zs.length - 1; z++) for (let x = 0; x < width - 1; x++) {
+            const a = z * width + x, b = a + 1, c = a + width, d = c + 1;
+            indices.push(a, c, b, b, c, d);
+          }
+          // A continuous perimeter skirt hides mismatched neighbor subdivisions.
+          // Depth covers the entire chunk height range, including steep ridges.
+          let min = Infinity, max = -Infinity;
+          for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+            const h = this.heights[z * n + x];
+            min = Math.min(min, h); max = Math.max(max, h);
+          }
+          const depth = max - min + this.cellSize;
+          const perimeter: number[] = [];
+          for (let x = 0; x < width; x++) perimeter.push(x);
+          for (let z = 1; z < zs.length; z++) perimeter.push(z * width + width - 1);
+          for (let x = width - 2; x >= 0; x--) perimeter.push((zs.length - 1) * width + x);
+          for (let z = zs.length - 2; z > 0; z--) perimeter.push(z * width);
+          const base = positions.length / 3;
+          perimeter.forEach((v) => {
+            positions.push(positions[v * 3], positions[v * 3 + 1] - depth, positions[v * 3 + 2]);
+            normals.push(...normals.slice(v * 3, v * 3 + 3));
+            colors.push(...colors.slice(v * 3, v * 3 + 3));
+          });
+          perimeter.forEach((v, i) => {
+            const j = (i + 1) % perimeter.length;
+            indices.push(v, perimeter[j], base + i, perimeter[j], base + j, base + i);
+          });
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+          geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+          geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+          geometry.setIndex(indices);
+          geometry.computeBoundingSphere();
+          return geometry;
+        });
+        const mesh = new THREE.Mesh(levels[0], source.material);
+        mesh.name = `terrain-${x0}-${z0}`;
+        mesh.receiveShadow = true;
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+        group.add(mesh);
+        this.chunks.push({ mesh, levels,
+          minX: x0 * this.cellSize - this.size / 2, maxX: x1 * this.cellSize - this.size / 2,
+          minZ: z0 * this.cellSize - this.size / 2, maxZ: z1 * this.cellSize - this.size / 2 });
+      }
+    }
+    return group;
   }
 
   /** Analytic height used to fill the grid (and for spawn search). */
@@ -193,9 +291,9 @@ export class Terrain {
 
     const sand = new THREE.Color('#c8b285');
     const silt = new THREE.Color('#5a5a42');
-    const grass = new THREE.Color('#5b8a3d');
-    const forest = new THREE.Color('#37612f');
-    const rock = new THREE.Color('#6b6660');
+    const grass = new THREE.Color('#8aa574');
+    const forest = new THREE.Color('#668569');
+    const rock = new THREE.Color('#92918b');
     const snow = new THREE.Color('#eef2f5');
 
     const out = new THREE.Color();

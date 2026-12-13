@@ -1,0 +1,9 @@
+.touch-controls { position: fixed; inset: 0; z-index: 30; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.touch-look, .touch-stick, .touch-actions button { touch-action: none; }
+.touch-stick { position: absolute; left: max(26px, env(safe-area-inset-left)); bottom: max(32px, env(safe-area-inset-bottom)); width: clamp(88px, 20vw, 128px); aspect-ratio: 1; border-radius: 50%; background: #173c3c55; border: 1px solid #f0f8dc88; pointer-events: auto; }
+.touch-stick span { position: absolute; width: 36%; height: 36%; left: 32%; top: 32%; border-radius: 50%; background: #ecf4dcbf; box-shadow: 0 3px 14px #142c3355; pointer-events: none; }
+.touch-actions { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(2, minmax(72px, 1fr)); gap: 10px; }
+.touch-actions button { min-height: 48px; padding: 12px; border-radius: 22px; border: 1px solid #eef5dca6; background: #193c43c9; color: #f6f9e7; font: 600 13px system-ui; pointer-events: auto; }
+.touch-actions button.pressed { background: #658775e8; }
+.touch-actions button:focus-visible { outline: 3px solid #f5d687; outline-offset: 3px; }
+@media (max-height: 420px) { .touch-actions { bottom: 12px; gap: 6px; } .touch-stick { bottom: 18px; width: 90px; } }

@@ -11,11 +11,17 @@
   <body>
     <canvas id="game"></canvas>
 
-    <div id="hud" aria-live="polite"></div>
+    <div id="hud" hidden></div>
+    <div id="journey-hud">
+      <span class="eyebrow">VERDANT VALE</span>
+      <label for="cape-energy">Cape light</label>
+      <meter id="cape-energy" min="0" max="1" value="1">Cape energy</meter>
+      <small id="flight-label">Space to leap · hold to glide</small>
+    </div>
 
     <div id="hint">
       <strong>Click</strong> to look · <strong>WASD</strong> move · <strong>Shift</strong> run ·
-      <strong>Space</strong> jump · <strong>R</strong> respawn · <strong>H</strong> settings
+      <strong>Space</strong> jump / glide / flap · <strong>Q</strong> rest · <strong>E</strong> interact · <strong>H</strong> settings
     </div>
 
     <div id="loader">
@@ -23,7 +29,7 @@
         <h1>Verdant Vale</h1>
         <p id="loader-text">Preparing the valley…</p>
         <div class="bar"><span></span></div>
-        <small>Phase 0 · terrain + character controller</small>
+        <small>A quiet journey on borrowed winds</small>
       </div>
     </div>
 

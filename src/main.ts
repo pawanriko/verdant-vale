@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import GUI from 'lil-gui';
 import { Input } from './core/input.ts';
+import { FrameStats } from './core/frame-stats.ts';
 import { Terrain } from './world/terrain.ts';
 import { River } from './world/water.ts';
 import { riverSurfaceY } from './world/river-path.ts';
@@ -11,19 +12,28 @@ import { SplashSystem } from './vfx/splash.ts';
 import { Player } from './gameplay/player.ts';
 import { Traveller } from './gameplay/character.ts';
 import { ThirdPersonCamera } from './gameplay/camera.ts';
+import { Atmosphere } from './world/atmosphere.ts';
+import { WorldLife } from './world/life.ts';
+import { Journey } from './tasks/journey.ts';
+import { JourneyHud } from './ui/journey-hud.ts';
+import { Soundscape } from './audio/soundscape.ts';
+import { Settings } from './ui/settings.ts';
+import { Minimap } from './ui/minimap.ts';
 import './style.css';
 
 const FIXED_DT = 1 / 60;
 const MAX_STEPS = 5;
 
-const HORIZON = new THREE.Color('#cfe0ee');
-const SKY_TOP = new THREE.Color('#3f7fc4');
+const HORIZON = new THREE.Color('#eedcc6');
+const SKY_TOP = new THREE.Color('#81b7c5');
 
 async function boot(): Promise<void> {
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
   const hud = document.querySelector<HTMLDivElement>('#hud')!;
   const loader = document.querySelector<HTMLDivElement>('#loader')!;
   const loaderText = document.querySelector<HTMLDivElement>('#loader-text')!;
+  const energy = document.querySelector<HTMLMeterElement>('#cape-energy')!;
+  const flightLabel = document.querySelector<HTMLElement>('#flight-label')!;
 
   // --- Physics ------------------------------------------------------------
   loaderText.textContent = 'Starting physics...';
@@ -55,12 +65,14 @@ async function boot(): Promise<void> {
     4200,
   );
 
-  scene.add(buildSky());
+  const sky = buildSky();
+  scene.add(sky);
+  const atmosphere = new Atmosphere(scene);
 
-  const hemi = new THREE.HemisphereLight('#cfe4ff', '#4a5a3a', 1.05);
+  const hemi = new THREE.HemisphereLight('#fff0d9', '#69816b', 1.5);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight('#fff3dc', 2.2);
+  const sun = new THREE.DirectionalLight('#ffd5a0', 2.0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.near = 1;
@@ -94,8 +106,9 @@ async function boot(): Promise<void> {
   scene.add(vegetation.group);
 
   loaderText.textContent = 'Growing grass...';
-  const grass = new GrassField(terrain, { radius: 30, tufts: 22000 });
+  let grass = new GrassField(terrain, { radius: 30, tufts: 8000 });
   scene.add(grass.mesh);
+  const life = new WorldLife(scene, terrain);
 
   const splash = new SplashSystem();
   scene.add(splash.points);
@@ -108,6 +121,24 @@ async function boot(): Promise<void> {
   const traveller = new Traveller();
   scene.add(traveller.group);
   const player = new Player(world, spawn, traveller.group);
+  const journey = new Journey(scene, terrain, player, traveller);
+  const journeyHud = new JourneyHud();
+  const sound = new Soundscape();
+  journey.onEvent = event => sound.play(event);
+  const minimap = new Minimap(terrain);
+  for (const landmark of journey.landmarks) {
+    const p = landmark.position;
+    world.createCollider(RAPIER.ColliderDesc.cylinder(.225, 2.5).setTranslation(p.x, p.y + .2, p.z), groundBody);
+    for (const side of [-1, 1]) {
+      world.createCollider(RAPIER.ColliderDesc.cylinder(1.7, .3).setTranslation(p.x + side * 1.7, p.y + 1.9, p.z), groundBody);
+    }
+  }
+  const outcrop = scene.getObjectByName('spring-waterfall-outcrop') as THREE.Mesh;
+  if (outcrop) {
+    const vertices = outcrop.geometry.getAttribute('position');
+    const indices = outcrop.geometry.index?.array ?? Uint32Array.from({ length: vertices.count }, (_, i) => i);
+    world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(vertices.array), new Uint32Array(indices)), groundBody);
+  }
 
   const camRig = new ThirdPersonCamera(camera);
   camRig.yaw = Math.PI * 0.15;
@@ -118,6 +149,21 @@ async function boot(): Promise<void> {
 
   // --- Input --------------------------------------------------------------
   const input = new Input(canvas);
+  const frameStats = new FrameStats();
+  const preferences = new Settings(sound, journey, quality => {
+    const low = quality === 'low';
+    terrain.setQuality(quality);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1 : 1.5));
+    sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+    grass.mesh.removeFromParent();
+    grass.mesh.geometry.dispose();
+    (grass.mesh.material as THREE.ShaderMaterial).uniforms.uMap.value.dispose();
+    (grass.mesh.material as THREE.Material).dispose();
+    grass = new GrassField(terrain, { quality, radius: low ? 24 : 30 });
+    scene.add(grass.mesh);
+  }, () => input.reset());
 
   // --- Debug panel --------------------------------------------------------
   const settings = {
@@ -148,12 +194,14 @@ async function boot(): Promise<void> {
     renderer.setPixelRatio(v);
   });
   gui.close();
+  gui.hide();
 
   let guiVisible = false;
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyH') {
       guiVisible = !guiVisible;
       gui.show(guiVisible);
+      hud.hidden = !guiVisible;
     }
     if (e.code === 'KeyR') {
       spawn.y = terrain.heightAt(spawn.x, spawn.z) + 1.1;
@@ -177,13 +225,19 @@ async function boot(): Promise<void> {
     player,
     terrain,
     vegetation,
-    grass,
+    get grass() { return grass; },
     river,
     splash,
     renderer,
     world,
     camRig,
     traveller,
+    input,
+    life,
+    frameStats,
+    journey,
+    preferences,
+    sound,
   };
 
   loader.style.opacity = '0';
@@ -200,11 +254,17 @@ async function boot(): Promise<void> {
   const sunOffset = new THREE.Vector3(60, 95, 45);
 
   function frame(now: number): void {
-    requestAnimationFrame(frame);
-
     const rawDt = (now - last) / 1000;
+    frameStats.record(rawDt * 1000);
     last = now;
     const dt = Math.min(rawDt, 0.25);
+    sound.update(player.horizontalSpeed, player.flightMode === 'glide' || player.flightMode === 'fly',
+      River.contains(player.position.x, player.position.y, player.position.z), preferences.paused);
+    if (preferences.paused) {
+      accumulator = 0;
+      requestAnimationFrame(frame);
+      return;
+    }
 
     accumulator += dt;
     let steps = 0;
@@ -238,15 +298,31 @@ async function boot(): Promise<void> {
 
     const alpha = accumulator / FIXED_DT;
     player.syncVisuals(alpha);
-    traveller.update(dt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed);
+    journey.update(dt, now * .001, input.consumeInteract());
+    journeyHud.update(journey);
+    minimap.update(dt, player, journey, preferences.mapVisible);
+    traveller.update(dt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting);
     camRig.update(dt, input, player.position, world, player.collider);
 
     const t = now * 0.001;
     const fog = scene.fog as THREE.Fog;
     river.update(t, fog);
+    atmosphere.update(t, player.position);
+    life.update(t, dt, player.position);
+    terrain.update(player.position);
     vegetation.update(player.position);
     grass.update(t, player.position, fog);
     splash.update(dt);
+    const warmth = 0.5 + Math.sin(t / 150) * 0.5;
+    sun.color.setRGB(1, 0.76 + warmth * 0.12, 0.5 + warmth * 0.2);
+    sun.intensity = 1.8 + warmth * 0.35;
+    energy.value = player.capeEnergy;
+    const touchMode = document.body.classList.contains('touch-mode');
+    flightLabel.textContent = input.resting ? 'Resting' : player.flightMode === 'ground'
+      ? touchMode ? 'Tap Jump / Flight · hold to glide' : 'Space to leap · hold to glide' : player.flightMode === 'fly'
+        ? 'Rising' : player.flightMode === 'glide'
+          ? touchMode ? 'Gliding · tap Jump / Flight to rise' : 'Gliding · tap Space to rise'
+          : touchMode ? 'Hold Jump / Flight to spread your cape' : 'Hold Space to spread your cape';
 
     // Shadow camera follows the player, snapped to shadow texels to avoid
     // shimmering while walking.
@@ -272,6 +348,7 @@ async function boot(): Promise<void> {
         `x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}` +
         `${player.isGrounded ? '' : ' | airborne'}`;
     }
+    requestAnimationFrame(frame);
   }
 
   requestAnimationFrame(frame);
@@ -301,6 +378,7 @@ function buildSky(): THREE.Mesh {
       void main() {
         float h = clamp(vDir.y * 1.15 + 0.12, 0.0, 1.0);
         gl_FragColor = vec4(mix(bottomColor, topColor, pow(h, 0.85)), 1.0);
+        #include <colorspace_fragment>
       }
     `,
   });

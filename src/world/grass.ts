@@ -6,32 +6,26 @@ export interface GrassOptions {
   radius?: number;
   tufts?: number;
   seed?: number;
+  quality?: 'low' | 'high';
 }
 
-const VERTS_PER_TUFT = 12;
 const HIDDEN = -9999;
 
 /**
- * A grass field that follows the player.
- *
- * Each tuft is one crossed pair of textured quads. All geometry is baked once;
- * the mesh is translated to a snapped position under the player and the wind
- * runs in the vertex shader, so there are no per-frame instance uploads.
- *
- * The base height of every tuft is resampled from the terrain whenever the
- * patch jumps. An earlier version placed the whole disc at one height, which
- * made grass hover over the river and float off slopes.
+ * Phase 2: one instanced crossed tuft, streamed over deterministic WORLD cells.
+ * Overlapping cells retain identical roots/shapes when the window moves.
+ * Only compact instance attributes upload on cell crossings; wind/fade are GPU-only.
  */
 export class GrassField {
   readonly mesh: THREE.Mesh;
   readonly radius: number;
 
   private readonly terrain: Terrain;
-  private readonly positions: Float32Array;
-  private readonly tuftX: Float32Array;
-  private readonly tuftZ: Float32Array;
-  private readonly tuftH: Float32Array;
-  private readonly positionAttr: THREE.BufferAttribute;
+  private readonly roots: THREE.InstancedBufferAttribute;
+  private readonly shapes: THREE.InstancedBufferAttribute;
+  private readonly side: number;
+  private readonly spacing: number;
+  private readonly seed: number;
   private lastKey = '';
 
   private readonly uniforms: {
@@ -40,51 +34,34 @@ export class GrassField {
     uFogColor: { value: THREE.Color };
     uFogNear: { value: number };
     uFogFar: { value: number };
+    uFocus: { value: THREE.Vector2 };
   };
 
   constructor(terrain: Terrain, options: GrassOptions = {}) {
     this.terrain = terrain;
     this.radius = options.radius ?? 30;
-    const tufts = options.tufts ?? 22000;
-    const rand = seeded(options.seed ?? 5150);
-
-    this.tuftX = new Float32Array(tufts);
-    this.tuftZ = new Float32Array(tufts);
-    this.tuftH = new Float32Array(tufts);
+    const low = options.quality === 'low' || (options.quality === undefined &&
+      typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
+    const tufts = Math.max(16, Math.min(options.tufts ?? 8000, low ? 3500 : 8000));
+    this.side = Math.floor(Math.sqrt(tufts));
+    this.spacing = this.radius * 2 / (this.side - 2);
+    this.seed = options.seed ?? 5150;
 
     const positions: number[] = [];
     const uvs: number[] = [];
     const colors: number[] = [];
     const heights: number[] = [];
 
-    const shade = new THREE.Color();
-
-    for (let i = 0; i < tufts; i++) {
-      // sqrt keeps density even instead of clustering at the centre.
-      const r = Math.sqrt(rand()) * this.radius;
-      const a = rand() * Math.PI * 2;
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-
-      const h = 0.3 + rand() * 0.24;
-      const w = 0.15 + rand() * 0.1;
-      const rot = rand() * Math.PI;
-
-      this.tuftX[i] = x;
-      this.tuftZ[i] = z;
-      this.tuftH[i] = h;
-
-      const k = 0.82 + rand() * 0.3;
-      shade.setRGB(k, k, k);
-
-      pushTuft(positions, uvs, colors, heights, x, z, h, w, rot, shade);
-    }
-
-    this.positions = new Float32Array(positions);
-    const geometry = new THREE.BufferGeometry();
-    this.positionAttr = new THREE.BufferAttribute(this.positions, 3);
-    this.positionAttr.setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute('position', this.positionAttr);
+    pushTuft(positions, uvs, colors, heights, 0, 0, 1, 1, 0, new THREE.Color('white'));
+    const geometry = new THREE.InstancedBufferGeometry();
+    geometry.instanceCount = this.side * this.side;
+    this.roots = new THREE.InstancedBufferAttribute(new Float32Array(geometry.instanceCount * 3), 3);
+    this.shapes = new THREE.InstancedBufferAttribute(new Float32Array(geometry.instanceCount * 4), 4);
+    this.roots.setUsage(THREE.DynamicDrawUsage);
+    this.shapes.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('root', this.roots);
+    geometry.setAttribute('shape', this.shapes);
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setAttribute('heightFactor', new THREE.Float32BufferAttribute(heights, 1));
@@ -96,6 +73,7 @@ export class GrassField {
       uFogColor: { value: new THREE.Color('#cfe0ee') },
       uFogNear: { value: 190 },
       uFogFar: { value: 820 },
+      uFocus: { value: new THREE.Vector2() },
     };
 
     const material = new THREE.ShaderMaterial({
@@ -106,17 +84,23 @@ export class GrassField {
       vertexShader: /* glsl */ `
         attribute float heightFactor;
         attribute vec3 color;
+        attribute vec3 root;
+        attribute vec4 shape;
         uniform float uTime;
+        uniform vec2 uFocus;
         varying vec3 vColor;
         varying vec2 vUv;
         varying vec3 vWorld;
         varying float vFade;
 
         void main() {
-          vColor = color;
+          vColor = color * shape.w;
           vUv = uv;
 
-          vec4 world = modelMatrix * vec4(position, 1.0);
+          float c = cos(shape.z), s = sin(shape.z);
+          vec3 p = vec3((position.x * c - position.z * s) * shape.x,
+            position.y * shape.y, (position.x * s + position.z * c) * shape.x);
+          vec4 world = modelMatrix * vec4(root + p, 1.0);
 
           // Wind: bend grows with blade height so roots stay planted.
           float phase = world.x * 0.32 + world.z * 0.25;
@@ -128,7 +112,7 @@ export class GrassField {
           vWorld = world.xyz;
 
           // Fade toward the patch edge so the circle is never visible.
-          float d = length(position.xz) / ${this.radius.toFixed(1)};
+          float d = length(root.xz - uFocus) / ${this.radius.toFixed(1)};
           vFade = 1.0 - smoothstep(0.7, 1.0, d);
 
           gl_Position = projectionMatrix * viewMatrix * world;
@@ -168,6 +152,7 @@ export class GrassField {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
     this.mesh.name = 'grass';
+    this.rebuildHeights(0, 0);
   }
 
   update(time: number, playerPos: THREE.Vector3, fog: THREE.Fog): void {
@@ -176,56 +161,36 @@ export class GrassField {
     this.uniforms.uFogNear.value = fog.near;
     this.uniforms.uFogFar.value = fog.far;
 
-    // Snap to 2 m steps: the patch jumps in whole grid units, invisible because
-    // tuft placement is static relative to the patch.
-    const cx = Math.round(playerPos.x / 2) * 2;
-    const cz = Math.round(playerPos.z / 2) * 2;
+    this.uniforms.uFocus.value.set(playerPos.x, playerPos.z);
+    // Integer world cells determine every tuft, not a translated random patch.
+    const cx = Math.floor(playerPos.x / this.spacing);
+    const cz = Math.floor(playerPos.z / this.spacing);
     const key = `${cx},${cz}`;
 
     if (key !== this.lastKey) {
       this.lastKey = key;
       this.rebuildHeights(cx, cz);
     }
-
-    this.mesh.position.set(cx, this.centreHeight, cz);
   }
-
-  private centreHeight = 0;
 
   /** Re-seats every tuft on the terrain; sinks tufts that would stand in water. */
   private rebuildHeights(cx: number, cz: number): void {
-    const centre = this.terrain.heightAt(cx, cz);
-    this.centreHeight = centre;
-
-    for (let i = 0; i < this.tuftH.length; i++) {
-      const wx = cx + this.tuftX[i];
-      const wz = cz + this.tuftZ[i];
+    for (let z = 0; z < this.side; z++) for (let x = 0; x < this.side; x++) {
+      const gx = cx + x - Math.floor(this.side / 2);
+      const gz = cz + z - Math.floor(this.side / 2);
+      const rand = seeded(this.seed ^ Math.imul(gx, 73856093) ^ Math.imul(gz, 19349663));
+      const wx = (gx + rand()) * this.spacing;
+      const wz = (gz + rand()) * this.spacing;
       const ground = this.terrain.heightAt(wx, wz);
-
-      // Anything at or below the waterline is hidden rather than drawn floating.
-      const base = ground < riverSurfaceY(wz) + 0.12 ? HIDDEN : ground - centre;
-      const top = base + this.tuftH[i];
-
-      const o = i * VERTS_PER_TUFT * 3;
-      const p = this.positions;
-
-      // Heights in push order: [0,0,h, 0,h,h] twice.
-      p[o + 1] = base;
-      p[o + 4] = base;
-      p[o + 7] = top;
-      p[o + 10] = base;
-      p[o + 13] = top;
-      p[o + 16] = top;
-
-      p[o + 19] = base;
-      p[o + 22] = base;
-      p[o + 25] = top;
-      p[o + 28] = base;
-      p[o + 31] = top;
-      p[o + 34] = top;
+      const hidden = ground < riverSurfaceY(wz) + 0.12 ||
+        Math.abs(wx) > this.terrain.size / 2 || Math.abs(wz) > this.terrain.size / 2;
+      const i = z * this.side + x;
+      this.roots.setXYZ(i, wx, hidden ? HIDDEN : ground, wz);
+      this.shapes.setXYZW(i, 0.15 + rand() * 0.1, 0.3 + rand() * 0.24,
+        rand() * Math.PI, 0.82 + rand() * 0.3);
     }
-
-    this.positionAttr.needsUpdate = true;
+    this.roots.needsUpdate = true;
+    this.shapes.needsUpdate = true;
   }
 }
 

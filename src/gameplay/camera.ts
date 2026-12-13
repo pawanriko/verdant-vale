@@ -25,6 +25,7 @@ export class ThirdPersonCamera {
   private readonly desired = new THREE.Vector3();
   private readonly offset = new THREE.Vector3();
   private readonly smoothedTarget = new THREE.Vector3();
+  private readonly rayDirection = new THREE.Vector3();
   private firstFrame = true;
 
   constructor(camera: THREE.PerspectiveCamera) {
@@ -49,7 +50,9 @@ export class ThirdPersonCamera {
     this.pitch = clamp(this.pitch + look.y * SENSITIVITY, MIN_PITCH, MAX_PITCH);
 
     // Aim at chest height, not the capsule origin.
-    this.target.copy(focus).add(new THREE.Vector3(0, 0.55, 0));
+    this.target.copy(focus);
+    this.target.y += 0.55;
+    const snapping = this.firstFrame;
 
     if (this.firstFrame) {
       this.smoothedTarget.copy(this.target);
@@ -67,7 +70,7 @@ export class ThirdPersonCamera {
     );
 
     const origin = this.smoothedTarget;
-    const dir = this.offset.clone().normalize();
+    const dir = this.rayDirection.copy(this.offset).normalize();
     const ray = new RAPIER.Ray(origin, dir);
     const hit = world.castRay(ray, this.distance + 0.4, true, undefined, undefined, playerCollider);
 
@@ -76,8 +79,16 @@ export class ThirdPersonCamera {
 
     this.desired.copy(origin).addScaledVector(dir, dist);
 
-    const k = this.firstFrame ? 1 : 1 - Math.exp(-22 * dt);
+    const k = snapping ? 1 : 1 - Math.exp(-22 * dt);
     this.camera.position.lerp(this.desired, k);
+    // Keep the interpolated camera on the near side of terrain as well.
+    const cameraDir = this.rayDirection.copy(this.camera.position).sub(origin);
+    const cameraDistance = cameraDir.length();
+    if (cameraDistance > 0.001) {
+      cameraDir.divideScalar(cameraDistance);
+      const obstruction = world.castRay(new RAPIER.Ray(origin, cameraDir), cameraDistance + 0.28, true, undefined, undefined, playerCollider);
+      if (obstruction) this.camera.position.copy(origin).addScaledVector(cameraDir, Math.max(0.1, obstruction.timeOfImpact - 0.28));
+    }
     this.camera.lookAt(origin);
   }
 

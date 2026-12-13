@@ -11,7 +11,7 @@ import { clamp } from '../core/noise.ts';
  * for a browser game.
  *
  * Every part is vertex-coloured and merged per moving segment, so the whole
- * character costs 9 meshes (18 draw calls with the shadow pass) instead of 19.
+ * character costs 9 body meshes plus one deforming botanical cape.
  * Phase 2 can swap the visual for a GLB while keeping this update() contract.
  *
  * The group origin is the centre of the 1.8 m capsule collider, so feet sit at
@@ -19,6 +19,7 @@ import { clamp } from '../core/noise.ts';
  */
 
 const HIP_Y = -0.12;
+export type FlightMode = 'ground' | 'fall' | 'glide' | 'fly';
 
 const PALETTE = {
   jacket: '#3f6f66',
@@ -51,6 +52,18 @@ export class Traveller {
 
   private phase = 0;
   private gait = 0;
+  private time = 0;
+  private airborne = false;
+  private landing = 0;
+  private flight = 0;
+  private sitting = 0;
+  private collection = 0;
+  private readonly capeMaterial = new THREE.MeshStandardMaterial({
+    color: '#79a892', vertexColors: true, roughness: 0.95,
+    side: THREE.DoubleSide, emissive: '#dca654',
+  });
+  private readonly capeGeometry = new THREE.BufferGeometry();
+  private capeRest = new Float32Array();
 
   constructor() {
     this.group.name = 'traveller';
@@ -61,6 +74,7 @@ export class Traveller {
     this.chest.add(this.buildBody());
     this.buildArms();
     this.buildLegs();
+    this.buildCape();
   }
 
   // ------------------------------------------------------------------ build
@@ -72,11 +86,11 @@ export class Traveller {
     const belt = tinted(new THREE.CylinderGeometry(0.225, 0.225, 0.07, 7), PALETTE.belt);
     belt.translate(0, 0.04, 0);
 
-    const bag = tinted(new THREE.BoxGeometry(0.3, 0.36, 0.2), PALETTE.pack);
+    const bag = tinted(new THREE.IcosahedronGeometry(0.16, 1), PALETTE.pack);
     bag.rotateX(-0.08);
     bag.translate(0, 0.34, 0.2);
 
-    const roll = tinted(new THREE.CylinderGeometry(0.08, 0.08, 0.34, 6), PALETTE.hair);
+    const roll = tinted(new THREE.CylinderGeometry(0.025, 0.04, 0.22, 5), PALETTE.jacket);
     roll.rotateZ(Math.PI * 0.5);
     roll.translate(0, 0.52, 0.21);
 
@@ -87,14 +101,16 @@ export class Traveller {
     head.scale(0.92, 1.05, 0.95);
     head.translate(0, 0.73, 0);
 
-    const cap = tinted(
-      new THREE.SphereGeometry(0.165, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      PALETTE.hair,
-    );
-    cap.translate(0, 0.75, 0);
+    // Open hood: the forward hemisphere remains uncovered, not a face mask.
+    const cap = tinted(new THREE.SphereGeometry(0.205, 12, 8, 0, Math.PI), PALETTE.jacket);
+    cap.scale(1.05, 1.2, 1);
+    cap.translate(0, 0.74, 0.015);
+    const hoodRim = tinted(new THREE.TorusGeometry(0.185, 0.025, 4, 12), '#c69a51');
+    hoodRim.scale(1, 1.18, 1);
+    hoodRim.translate(0, 0.74, -0.035);
 
     const mesh = new THREE.Mesh(
-      mergeOrThrow([torso, belt, bag, roll, neck, head, cap], 'body'),
+      mergeOrThrow([torso, belt, bag, roll, neck, head, cap, hoodRim], 'body'),
       characterMaterial,
     );
     mesh.castShadow = true;
@@ -167,9 +183,69 @@ export class Traveller {
     }
   }
 
+  private buildCape(): void {
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const edge = new THREE.Color('#d6ae63');
+    const leaf = new THREE.Color('#ffffff');
+    // Seven separate tapered lobes share one draw call (147 vertices, 168 triangles).
+    for (let petal = 0; petal < 7; petal++) {
+      const angle = (petal / 6 - 0.5) * 2.3;
+      const start = positions.length / 3;
+      for (let row = 0; row <= 6; row++) {
+        const t = row / 6;
+        const width = 0.025 + Math.sin(Math.PI * t) * 0.15;
+        for (let column = -1; column <= 1; column++) {
+          const spread = 0.19 + t * 0.43;
+          positions.push(
+            Math.sin(angle) * spread + Math.cos(angle) * column * width,
+            0.53 - t * (0.79 + Math.cos(angle) * 0.12),
+            Math.cos(angle) * spread + 0.045 - Math.sin(angle) * column * width,
+          );
+          const color = column === 0 && row < 6 ? leaf : edge;
+          colors.push(color.r, color.g, color.b);
+        }
+        if (row < 6) for (let column = 0; column < 2; column++) {
+          const a = start + row * 3 + column;
+          indices.push(a, a + 3, a + 1, a + 1, a + 3, a + 4);
+        }
+      }
+    }
+    this.capeRest = new Float32Array(positions);
+    this.capeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    this.capeGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    this.capeGeometry.setIndex(indices);
+    this.capeGeometry.computeVertexNormals();
+    this.capeGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.2, 0.4), 2);
+    const cape = new THREE.Mesh(this.capeGeometry, this.capeMaterial);
+    cape.castShadow = true;
+    cape.receiveShadow = true;
+    this.chest.add(cape);
+  }
+
+  setCapeColor(hex: string): void {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error('Cape color must be #RRGGBB');
+    this.capeMaterial.color.set(hex);
+  }
+
+  playCollectFeedback(): void { this.collection = 1; }
+
   // --------------------------------------------------------------- animate
 
-  update(dt: number, speed: number, grounded: boolean, verticalVelocity: number): void {
+  update(
+    dt: number, speed: number, grounded: boolean, verticalVelocity: number,
+    flightMode: FlightMode = grounded ? 'ground' : 'fall', resting = false,
+  ): void {
+    dt = clamp(dt, 0, 0.1);
+    this.time += dt;
+    if (grounded && this.airborne) this.landing = 1;
+    this.airborne = !grounded;
+    this.landing *= Math.exp(-dt * 9);
+    this.collection *= Math.exp(-dt * 4);
+    const blend = 1 - Math.exp(-dt * 7);
+    this.flight += ((flightMode === 'glide' || flightMode === 'fly' ? 1 : 0) - this.flight) * blend;
+    this.sitting += ((resting && grounded ? 1 : 0) - this.sitting) * blend;
     const targetGait = clamp(speed / 6.6, 0, 1);
     this.gait += (targetGait - this.gait) * Math.min(1, dt * 9);
 
@@ -197,8 +273,8 @@ export class Traveller {
       ? -Math.max(0, -swingB) * (1.05 * lift) - 0.06 - Math.max(0, swingB) * 0.12 * lift
       : -0.55;
 
-    this.damp(this.legs[0].pivot.rotation, 'x', hipL, dt, 14);
-    this.damp(this.legs[1].pivot.rotation, 'x', hipR, dt, 14);
+    this.damp(this.legs[0].pivot.rotation, 'x', THREE.MathUtils.lerp(hipL, 1.35, this.sitting), dt, 14);
+    this.damp(this.legs[1].pivot.rotation, 'x', THREE.MathUtils.lerp(hipR, 1.35, this.sitting), dt, 14);
     this.damp((this.legs[0].elbow as THREE.Group).rotation, 'x', kneeL, dt, 16);
     this.damp((this.legs[1].elbow as THREE.Group).rotation, 'x', kneeR, dt, 16);
 
@@ -212,17 +288,38 @@ export class Traveller {
       const target = grounded ? -0.18 - this.gait * 0.55 : -0.75;
       this.damp((arm.elbow as THREE.Group).rotation, 'x', target, dt, 12);
     }
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      const flap = flightMode === 'fly' ? Math.sin(this.time * 4.5) * 0.16 : 0;
+      this.damp(this.arms[i].pivot.rotation, 'z', side * (0.08 + this.flight * (1.1 + flap)), dt, 8);
+      this.damp(this.legs[i].pivot.rotation, 'z', side * this.sitting * 0.35, dt, 8);
+      this.legs[i].pivot.position.y = HIP_Y - this.sitting * 0.43 - this.landing * 0.07;
+    }
 
     // Whole-body bob + forward lean. Bob runs at twice stride frequency because
     // every step compresses the body once.
     const bob = grounded ? Math.abs(Math.sin(this.phase)) * 0.045 * this.gait : 0.02;
-    const breathe = Math.sin(performance.now() * 0.0018) * 0.006;
-    this.chest.position.y = HIP_Y + bob + breathe;
-    this.damp(this.chest.rotation, 'x', grounded ? -0.02 - this.gait * 0.14 : -0.1, dt, 8);
+    const breathe = Math.sin(this.time * 1.8) * 0.006;
+    this.chest.position.y = HIP_Y + bob + breathe - this.sitting * 0.43 - this.landing * 0.07;
+    this.damp(this.chest.rotation, 'x', (grounded ? -0.02 - this.gait * 0.14 : -0.1) - this.flight * 0.3, dt, 8);
+    this.capeMaterial.emissiveIntensity = this.collection * 0.6;
+    const positions = this.capeGeometry.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const x = this.capeRest[i * 3];
+      const y = this.capeRest[i * 3 + 1];
+      const z = this.capeRest[i * 3 + 2];
+      const t = (i % 21 - i % 3) / 18;
+      const ripple = Math.sin(this.time * (3 + this.gait * 4) - t * 5 + x * 6);
+      positions.setXYZ(i, x * (1 + this.flight * t * 1.1),
+        y + this.flight * t * 0.62 + ripple * t * 0.025,
+        z + t * (this.gait * 0.16 + this.flight * 0.25 + ripple * 0.045));
+    }
+    positions.needsUpdate = true;
+    this.capeGeometry.computeVertexNormals();
   }
 
-  private damp(target: THREE.Euler, axis: 'x', value: number, dt: number, rate: number): void {
-    target[axis] += (value - target[axis]) * Math.min(1, dt * rate);
+  private damp(target: THREE.Euler, axis: 'x' | 'z', value: number, dt: number, rate: number): void {
+    target[axis] += (value - target[axis]) * (1 - Math.exp(-dt * rate));
   }
 }
 

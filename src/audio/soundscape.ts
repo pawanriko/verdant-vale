@@ -1,0 +1,98 @@
+import type { JourneyEvent } from '../tasks/journey.ts';
+/** Original procedural tones and filtered wind; no downloaded music or credentials. */
+export class Soundscape {
+  private context?: AudioContext;
+  private master?: GainNode;
+  private music?: GainNode;
+  private effects?: GainNode;
+  private wind?: GainNode;
+  private nextNote = 0;
+  private note = 0;
+  volume = .55;
+  muted = false;
+  musicEnabled = true;
+  private paused = false;
+
+  constructor() {
+    const unlock = () => { void this.start(); };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    document.addEventListener('visibilitychange', () => {
+      if (!this.context) return;
+      if (document.hidden) void this.context.suspend();
+      else void this.context.resume().catch(() => {});
+    });
+  }
+  get state(): string { return this.context?.state ?? 'waiting-for-gesture'; }
+  private async start(): Promise<void> {
+    if (!this.context) {
+      try {
+        this.context = new AudioContext();
+        const ctx = this.context;
+        this.master = ctx.createGain();
+        this.master.gain.value = 0;
+        this.master.connect(ctx.destination);
+        this.music = ctx.createGain();
+        this.music.gain.value = .3;
+        this.music.connect(this.master);
+        this.effects = ctx.createGain();
+        this.effects.gain.value = .4;
+        this.effects.connect(this.master);
+        this.wind = ctx.createGain();
+        this.wind.gain.value = .025;
+        this.wind.connect(this.master);
+        const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        let seed = 919, previous = 0;
+        for (let i = 0; i < data.length; i++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          previous = previous * .97 + (seed / 4294967296 * 2 - 1) * .03;
+          data[i] = previous * 3;
+        }
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 1100;
+        source.connect(filter).connect(this.wind);
+        source.start();
+        this.nextNote = ctx.currentTime;
+      } catch { return; }
+    }
+    if (this.context.state === 'suspended' && !document.hidden) await this.context.resume().catch(() => {});
+  }
+  update(speed: number, flying: boolean, nearWater: boolean, paused = false): void {
+    this.paused = paused;
+    const ctx = this.context;
+    if (!ctx || !this.master || !this.wind || !this.music) return;
+    this.master.gain.setTargetAtTime(this.muted || this.paused ? 0 : this.volume * this.volume, ctx.currentTime, .08);
+    this.music.gain.setTargetAtTime(this.musicEnabled ? .3 : 0, ctx.currentTime, .15);
+    this.wind.gain.setTargetAtTime(.025 + (nearWater ? .05 : 0) + (flying ? Math.min(speed / 80, .14) : 0), ctx.currentTime, .5);
+    if (ctx.state !== 'running' || paused || this.nextNote > ctx.currentTime) return;
+    // An original slow pentatonic sequence; no reference melody.
+    const notes = [196, 293.66, 246.94, 392, 329.63, 246.94, 293.66, 220];
+    this.tone(notes[this.note++ % notes.length], 4.8, .11, this.music, 'sine');
+    if (this.note % 4 === 0) this.tone(98, 6.5, .09, this.music, 'sine');
+    this.nextNote = ctx.currentTime + 2.4;
+  }
+  play(event: JourneyEvent): void {
+    if (!this.effects || !this.context || this.context.state !== 'running') return;
+    const notes = event === 'light' ? [659.25] : event === 'bell' ? [196, 392, 587.33] : [392, 493.88, 587.33];
+    notes.forEach((frequency, i) => this.tone(frequency, event === 'bell' ? 4 : 1.6, .12, this.effects!, 'sine', i * .12));
+  }
+  private tone(frequency: number, duration: number, level: number, bus: GainNode, type: OscillatorType, delay = 0): void {
+    const ctx = this.context!;
+    const oscillator = ctx.createOscillator(), gain = ctx.createGain();
+    const start = ctx.currentTime + delay;
+    oscillator.type = type;
+    oscillator.frequency.value = frequency;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(level, start + .07);
+    gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
+    oscillator.connect(gain).connect(bus);
+    oscillator.start(start);
+    oscillator.stop(start + duration + .1);
+    oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+  }
+}

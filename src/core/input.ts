@@ -1,45 +1,50 @@
-/**
- * Input abstraction. Keyboard + mouse-look today; touch/gamepad drivers can be
- * added behind the same interface in Phase 1 without touching gameplay code.
- */
+import { createTouchControls } from './touch.ts';
+
+/** Keyboard and touch share intents; gameplay never reads DOM events. */
 export class Input {
   private readonly keys = new Set<string>();
+  private readonly touchKeys = new Set<string>();
+  private touchAxis = { x: 0, y: 0 };
   private lookDelta = { x: 0, y: 0 };
   private jumpBufferedAt = -Infinity;
-  private jumpHeld = false;
-
+  private interactPending = false;
+  private rest = false;
+  private resetTouch?: () => void;
   readonly element: HTMLElement;
   pointerLocked = false;
 
   constructor(element: HTMLElement) {
     this.element = element;
+    const touch = matchMedia('(pointer: coarse)').matches ||
+      new URLSearchParams(location.search).get('touch') === '1';
+    if (touch) this.resetTouch = createTouchControls(element, {
+      move: (x, y) => { this.touchAxis = { x, y }; if (x || y) this.rest = false; },
+      look: (x, y) => { this.lookDelta.x += x; this.lookDelta.y += y; },
+      action: (code, down) => this.setAction(code, down, this.touchKeys),
+    });
 
     window.addEventListener('keydown', (e) => {
-      // Ignore repeat: jump buffering is driven by the initial press only.
-      if (e.repeat) return;
-      this.keys.add(e.code);
-      if (e.code === 'Space') this.jumpBufferedAt = performance.now();
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
-        e.preventDefault();
-      }
+      if (e.target instanceof HTMLElement &&
+        (e.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName))) return;
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      if (!e.repeat) this.setAction(e.code, true, this.keys);
     });
-
-    window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
-      if (e.code === 'Space') this.jumpHeld = false;
-    });
-
-    window.addEventListener('blur', () => this.keys.clear());
-
+    window.addEventListener('keyup', (e) => this.setAction(e.code, false, this.keys));
+    window.addEventListener('blur', () => this.reset());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.reset(); });
     element.addEventListener('click', () => {
-      if (!this.pointerLocked) void element.requestPointerLock();
+      if (touch || this.pointerLocked || !element.requestPointerLock) return;
+      try {
+        const result = element.requestPointerLock();
+        // Older implementations return void, newer ones return a rejecting promise.
+        if (result) void result.catch(() => this.reset());
+      } catch { this.reset(); }
     });
-
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === element;
       document.body.classList.toggle('locked', this.pointerLocked);
+      if (!this.pointerLocked) this.reset();
     });
-
     document.addEventListener('mousemove', (e) => {
       if (!this.pointerLocked) return;
       this.lookDelta.x += e.movementX;
@@ -47,49 +52,63 @@ export class Input {
     });
   }
 
-  isDown(...codes: string[]): boolean {
-    return codes.some((c) => this.keys.has(c));
+  private setAction(code: string, down: boolean, source: Set<string>): void {
+    const wasDown = this.isDown(code);
+    if (down) source.add(code); else source.delete(code);
+    if (!down || wasDown) return;
+    if (code === 'Space') { this.jumpBufferedAt = performance.now(); this.rest = false; }
+    if (code === 'KeyE') this.interactPending = true;
+    if (code === 'KeyQ') this.rest = !this.rest;
+    if (this.moveAxis().x || this.moveAxis().y) this.rest = false;
   }
 
-  /** Axis intent in local space: x = strafe, y = forward. */
+  reset(): void {
+    this.keys.clear();
+    this.touchKeys.clear();
+    this.touchAxis = { x: 0, y: 0 };
+    this.lookDelta = { x: 0, y: 0 };
+    this.jumpBufferedAt = -Infinity;
+    this.interactPending = false;
+    this.rest = false;
+    this.resetTouch?.();
+  }
+
+  isDown(...codes: string[]): boolean {
+    return codes.some((c) => this.keys.has(c) || this.touchKeys.has(c));
+  }
+
+  /** Local space: x = strafe, y = forward; preserves joystick magnitude. */
   moveAxis(): { x: number; y: number } {
-    let x = 0;
-    let y = 0;
+    let x = this.touchAxis.x;
+    let y = this.touchAxis.y;
     if (this.isDown('KeyW', 'ArrowUp')) y += 1;
     if (this.isDown('KeyS', 'ArrowDown')) y -= 1;
     if (this.isDown('KeyD', 'ArrowRight')) x += 1;
     if (this.isDown('KeyA', 'ArrowLeft')) x -= 1;
-
-    const len = Math.hypot(x, y);
-    if (len > 1) {
-      x /= len;
-      y /= len;
-    }
-    return { x, y };
+    const length = Math.max(1, Math.hypot(x, y));
+    return { x: x / length, y: y / length };
   }
 
-  get running(): boolean {
-    return this.isDown('ShiftLeft', 'ShiftRight');
-  }
+  get running(): boolean { return this.isDown('ShiftLeft', 'ShiftRight'); }
+  get resting(): boolean { return this.rest; }
+  get jumpHeldDown(): boolean { return this.isDown('Space'); }
 
-  /** True when Space was pressed within `windowMs` — forgiving jump input. */
+  /** Call only after determining an action is eligible, retaining landing buffers. */
   consumeJump(windowMs = 130): boolean {
-    if (performance.now() - this.jumpBufferedAt <= windowMs) {
-      this.jumpBufferedAt = -Infinity;
-      this.jumpHeld = true;
-      return true;
-    }
-    return false;
+    if (performance.now() - this.jumpBufferedAt > windowMs) return false;
+    this.jumpBufferedAt = -Infinity;
+    return true;
   }
 
-  get jumpHeldDown(): boolean {
-    return this.jumpHeld && this.isDown('Space');
+  consumeInteract(): boolean {
+    const pending = this.interactPending;
+    this.interactPending = false;
+    return pending;
   }
 
   consumeLook(): { x: number; y: number } {
-    const out = { ...this.lookDelta };
-    this.lookDelta.x = 0;
-    this.lookDelta.y = 0;
-    return out;
+    const delta = this.lookDelta;
+    this.lookDelta = { x: 0, y: 0 };
+    return delta;
   }
 }

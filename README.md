@@ -1,86 +1,99 @@
 # Verdant Vale
 
-A browser open-world exploration game - procedural terrain, a real physics
-character controller, and a stylised-realistic palette. Built with Three.js +
-Rapier + TypeScript. No installs, no downloads beyond the page: open a link and
-walk into the valley.
+A peaceful browser exploration game with an original botanical traveller,
+cape flight and a painterly valley. Gather light, restore four wind gardens,
+and wander freely. There is no combat, no enemies and no death. All character,
+world, music-like tones, wind and effects are original procedural content.
 
-> **Status: Phase 1 (world).** Terrain, river, forest, grass and a fully
-> animated traveller are in. Quests and UI come in Phase 2. See
-> [`docs/PLAN.md`](docs/PLAN.md).
+> **Status:** playable flight/progression slice. See [`docs/PLAN.md`](docs/PLAN.md)
+> for the design and [`docs/WORLD-ROUTE.md`](docs/WORLD-ROUTE.md) for the route.
 
 ## Run it
 
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm run build    # type-check + production bundle
+npm run dev      # Development server
+npm run build    # TypeScript + production bundle
+npm run preview  # Serve the production build locally
+npm test         # Player, terrain/grass and save tests
 ```
 
-Controls: **Click** to capture the mouse, **WASD** move, **Shift** run,
-**Space** jump, **R** respawn, **H** debug panel. Touch controls are next.
+Controls: **click** to capture the mouse, **WASD** move, **Shift** run,
+**Space** jump / hold to glide / tap in air to flap, **E** interact,
+**Q** sit/rest, **R** return to spawn, **H** diagnostics. Touch controls appear
+on coarse-pointer devices and can be forced locally with `?touch=1`.
 
-## What already works
+## The journey
 
-- **Terrain** - a 1 km x 1 km heightfield from seeded value-noise fBm with a
-  ridged mountain ring and a river carved through the valley. 257 x 257 samples
-  drive both the render mesh and the physics collider.
-- **River** - the water surface follows a 10 m fall across the map; the terrain
-  flattens into a floodplain and cuts a channel below the waterline. Waves are a
-  sum of sines in the vertex shader, bank fade and depth tint are evaluated from
-  the meander curve in the fragment shader, and there is a pooled splash system
-  for wading.
-- **Forest** - pines, broadleaf, shrubs and rocks as one `InstancedMesh` per
-  chunk and kind. Transforms are baked once. Trunk colliders stream in only for
-  the 3 x 3 chunks around the player.
-- **Grass** - a player-following patch of crossed quads with a runtime-generated
-  blade texture. Tuft bases are resampled from the terrain each time the patch
-  jumps, so grass hugs slopes and disappears below the waterline instead of
-  floating. Wind and edge fade run in the vertex shader; nothing uploads a
-  matrix per frame.
-- **Traveller** - a procedural low-poly character (no GLB, no retargeting) with
-  real hip/knee/shoulder/elbow pivots. Walk, run and airborne poses are driven
-  by ground speed and vertical velocity, so the stride stays in sync with
-  movement. Nine vertex-coloured meshes, 18 draw calls with the shadow pass.
-- **Character controller** - kinematic capsule with autostep, slope limits,
-  ground snapping, coyote time, jump buffering and exponential acceleration, all
-  on a fixed 60 Hz step with render interpolation.
-- **Third-person camera** - pointer-lock orbit, spring follow, and a physics
-  raycast so the camera never clips into terrain.
-- **Shadow camera follows the player**, snapped to shadow texels to avoid
-  shimmer while walking.
-- **Dynamic props** - 14 Rapier rigid bodies (crates) that tumble and settle.
+1. **Hearth Meadow** — gather three light seeds and kindle the seed lantern.
+2. **Reedwater Bend** — meet a lost seed spirit and stay near it while guiding
+   it home; unlocks the amber cape.
+3. **Bellweather Ridge** — ring the wind bell to open the Cloud Garden.
+4. **Cloud Garden** — make a short flight to the suspended evening star;
+   unlocks the dusk cape.
 
-## Target hardware
+Golden light also recharges the cape. Landing and resting always restore it,
+so an exhausted flight simply becomes a gentle descent and another route.
 
-| | Desktop (dev) | Mobile (target) |
-|---|---|---|
-| Device class | Intel HD 4000, 16 GB RAM | Dimensity 6000-series, 8 GB |
-| Frame rate | 60 fps | 30 fps, stable pacing |
-| Draw calls | < 150 | < 80 |
-| Triangles | < 500k | < 120k |
+## What is built
 
-Phase 1 currently renders ~294k triangles in **47 draw calls** at 40-45 fps on
-Intel HD 4000 integrated graphics at 1280 x 720. A quality tier that halves
-grass and drops shadow resolution is still required to hit the mobile numbers;
-that work is scheduled with the touch controls.
+- **World** — a 1 km × 1 km seeded heightfield with a mountain ring, meandering
+  river, floodplain, carved channel, animated shader water and splashes.
+- **Terrain LOD** — chunked distance levels with seam skirts. Near detail and
+  the full-resolution Rapier collider remain aligned.
+- **Life** — instanced pines, broadleaf trees, shrubs and rocks; terrain-rooted
+  instanced grass and flowers; a spring/waterfall; birds, drifting pollen,
+  fly-through billboard clouds and slowly changing warm light.
+- **Movement and flight** — fixed-step kinematic Rapier controller with slope
+  handling, coyote time and jump buffering; cape energy, glide, flap, wind,
+  momentum, safe exhaustion and rest/recharge.
+- **Character** — an original procedural hooded traveller with articulated
+  limbs and a deforming seven-petal cape. Idle, walk, run, jump, glide, fly,
+  land, collect and sit/rest poses blend from movement state.
+- **Camera** — pointer-lock third-person orbit with smoothing and physics
+  collision (touch devices use drag look).
+- **Progress** — versioned `localStorage` for collected lights, ordered task
+  completion, selected cape and settings. Corrupt or unavailable storage falls
+  back safely to defaults.
+- **Audio** — gesture-started procedural wind and soft original tones, with
+  volume, mute and music controls. No audio files or external services.
+- **Interface** — cape-energy meter, light/task count, current area/objective,
+  minimap, settings, loading screen and touch joystick/buttons.
+
+## Performance notes
+
+The production bundle is about 5.0 MB minified (1.84 MB gzip), dominated by
+Three.js and Rapier WASM; there are no texture or model downloads.
+
+Measured during development on an Intel HD 4000 laptop, the terrain/grass LOD
+reduced typical views from roughly 295k triangles to about 75k–109k, usually
+with 51–65 draw calls. This is **not** a Dimensity benchmark: real-phone frame
+pacing still needs hardware testing. The Balanced/mobile quality setting lowers
+pixel ratio, shadow resolution, terrain detail and grass count.
 
 ## Project layout
 
-```
-src/core/      noise, input
-src/world/     terrain, river, vegetation, grass
-src/gameplay/  player controller, camera rig, procedural character
-src/vfx/       pooled splash particles
-src/style.css  HUD and loading screen
-docs/PLAN.md   full roadmap, budgets and risks
+```text
+src/core/       noise, input, touch, save, frame statistics
+src/world/      terrain, river, vegetation, grass, atmosphere, waterfall life
+src/gameplay/   player physics, camera, procedural traveller
+src/tasks/      light seeds, landmarks, spirit escort and progression
+src/audio/      procedural wind and tones
+src/ui/         journey HUD, settings, minimap and touch styling
+src/vfx/        pooled splash particles
+tests/          Rapier, terrain/grass and save tests
+artifacts/      progress log and browser evidence/screenshots
+docs/           plan, route and optional performance-review prompt
 ```
 
-## Shipping plan
+## Remaining work
 
-1. **PWA now** - the browser build is the product; a link is the distribution.
-2. **Capacitor later** - the same bundle wraps into an Android app once the
-   browser version is fun. Not before.
+- Test on actual mid-range Android hardware and tune quality tiers from frame
+  times rather than estimates.
+- Add proper PWA manifest/service-worker caching before distributing a link.
+- Consider a Capacitor wrapper only after the browser version is polished.
+- Expand authored landmarks, spirit behaviour, cosmetics and ambient events.
+- Record/listen-test audio loudness on speakers and headphones.
 
 ## Licence
 
