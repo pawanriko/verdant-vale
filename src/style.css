@@ -1,0 +1,138 @@
+:root {
+  --ink: #eaf1e6;
+  --muted: #9fb39a;
+  --panel: rgba(10, 20, 14, 0.62);
+  --accent: #8fd35a;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: #0e1a12;
+  color: var(--ink);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+#game {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+body.locked #game {
+  cursor: none;
+}
+
+#hud {
+  position: fixed;
+  top: 12px;
+  left: 14px;
+  padding: 6px 10px;
+  font: 500 12px/1.4 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid rgba(143, 211, 90, 0.18);
+  border-radius: 8px;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+#hint {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid rgba(143, 211, 90, 0.16);
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  transition: opacity 0.5s ease;
+  white-space: nowrap;
+}
+
+body.locked #hint {
+  opacity: 0.25;
+}
+
+#loader {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 42%, #1b3324 0%, #0a1410 72%);
+  transition: opacity 0.55s ease;
+  z-index: 10;
+}
+
+.loader-inner {
+  text-align: center;
+  padding: 0 24px;
+}
+
+.loader-inner h1 {
+  font-size: clamp(28px, 5vw, 46px);
+  font-weight: 300;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #dff0d0;
+}
+
+#loader-text {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.loader-inner .bar {
+  width: min(280px, 62vw);
+  height: 3px;
+  margin: 22px auto 12px;
+  background: rgba(143, 211, 90, 0.16);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.loader-inner .bar span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  animation: sweep 1.15s ease-in-out infinite;
+}
+
+.loader-inner small {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: #5d6f5c;
+}
+
+@keyframes sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.lil-gui.root {
+  --background-color: rgba(10, 20, 14, 0.88);
+  --widget-color: #24382a;
+  --font-size: 11px;
+}

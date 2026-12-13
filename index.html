@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0e1a12" />
+    <meta name="description" content="Verdant Vale — a browser open-world exploration game built with Three.js and Rapier." />
+    <title>Verdant Vale — Prototype</title>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="hud" aria-live="polite"></div>
+
+    <div id="hint">
+      <strong>Click</strong> to look · <strong>WASD</strong> move · <strong>Shift</strong> run ·
+      <strong>Space</strong> jump · <strong>R</strong> respawn · <strong>H</strong> settings
+    </div>
+
+    <div id="loader">
+      <div class="loader-inner">
+        <h1>Verdant Vale</h1>
+        <p id="loader-text">Preparing the valley…</p>
+        <div class="bar"><span></span></div>
+        <small>Phase 0 · terrain + character controller</small>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
