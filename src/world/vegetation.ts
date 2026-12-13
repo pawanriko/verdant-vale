@@ -1,0 +1,351 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { Noise2D, clamp, smoothstep } from '../core/noise.ts';
+import type { Terrain } from './terrain.ts';
+import { riverCenterX, riverSurfaceY } from './river-path.ts';
+
+export interface VegetationOptions {
+  /** 1 = desktop density, 0.5 = mobile. */
+  density?: number;
+  seed?: number;
+}
+
+type Kind = 'pine' | 'broadleaf' | 'shrub' | 'rock';
+
+interface Placed {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scale: number;
+  trunkRadius: number;
+  trunkHeight: number;
+}
+
+const CHUNK = 250; // 4 x 4 chunks across a 1 km map => <= 64 instanced meshes
+const MAP = 512; // half extent of the map (1 km total)
+
+/** Deterministic 32-bit PRNG so the forest is identical across reloads. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Chunked, instanced vegetation with streamed trunk colliders.
+ *
+ * Three rules keep this cheap:
+ *  1. one InstancedMesh per (chunk, kind) - never one object per tree
+ *  2. transforms are baked once; nothing is rewritten per frame
+ *  3. colliders exist only for the 3x3 chunk neighbourhood around the player
+ */
+export class Vegetation {
+  readonly group = new THREE.Group();
+
+  private readonly meshes: { mesh: THREE.InstancedMesh; cx: number; cz: number }[] = [];
+  private readonly kinds: Record<Kind, Placed[]> = {
+    pine: [],
+    broadleaf: [],
+    shrub: [],
+    rock: [],
+  };
+
+  private readonly colliderChunks = new Map<string, RAPIER.Collider[]>();
+  private readonly staticBody: RAPIER.RigidBody;
+  private readonly terrain: Terrain;
+  private readonly world: RAPIER.World;
+  private lastChunkKey = '';
+
+  constructor(terrain: Terrain, world: RAPIER.World, options: VegetationOptions = {}) {
+    const density = options.density ?? 1;
+    const rand = mulberry32(options.seed ?? 99173);
+    const noise = new Noise2D(options.seed ?? 424242);
+
+    this.terrain = terrain;
+    this.world = world;
+    this.staticBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+
+    this.scatter(rand, noise, Math.round(8000 * density));
+    this.buildMeshes();
+  }
+
+  // ---------------------------------------------------------------- scattering
+
+  private scatter(rand: () => number, noise: Noise2D, attempts: number): void {
+    const half = MAP;
+
+    for (let i = 0; i < attempts; i++) {
+      const x = (rand() * 2 - 1) * half;
+      const z = (rand() * 2 - 1) * half;
+      if (Math.abs(x) > 480 || Math.abs(z) > 480) continue;
+
+      const h = this.terrain.heightAt(x, z);
+      if (h > 108) continue; // snow line: nothing grows
+
+      const slope =
+        Math.abs(this.terrain.heightAt(x + 3, z) - h) +
+        Math.abs(this.terrain.heightAt(x, z + 3) - h);
+
+      const toRiver = Math.abs(x - riverCenterX(z));
+      const inWater = h < riverSurfaceY(z) + 0.4;
+
+      // Forest patchiness: low-frequency noise gates tree density so the world
+      // has groves and clearings instead of an even carpet.
+      const grove = smoothstep(0.05, 0.55, noise.fbm(x * 0.004, z * 0.004, 3));
+
+      if (inWater) continue;
+
+      if (slope > 0.9) {
+        this.add('rock', x, h, z, rand, 0.5, 2.6);
+        continue;
+      }
+      if (toRiver < 26 && h < 2.5) {
+        if (rand() < 0.25) this.add('rock', x, h, z, rand, 0.4, 1.8);
+        continue;
+      }
+      if (toRiver < 55 && rand() < 0.55) {
+        if (rand() < 0.5) this.add('shrub', x, h, z, rand, 0.7, 1.6);
+        continue;
+      }
+
+      if (h > 62) {
+        if (rand() < 0.55 + grove * 0.4) this.add('pine', x, h, z, rand, 1.0, 2.0);
+        else if (rand() < 0.3) this.add('rock', x, h, z, rand, 0.6, 2.2);
+      } else if (h > 6) {
+        const roll = rand();
+        if (roll < grove * 0.55) this.add('broadleaf', x, h, z, rand, 1.1, 1.7);
+        else if (roll < grove * 0.8 + 0.12) this.add('pine', x, h, z, rand, 0.9, 1.6);
+        else if (roll < 0.55) this.add('shrub', x, h, z, rand, 0.8, 1.8);
+      } else if (rand() < 0.35) {
+        this.add('shrub', x, h, z, rand, 0.7, 1.4);
+      }
+    }
+  }
+
+  private add(
+    kind: Kind,
+    x: number,
+    y: number,
+    z: number,
+    rand: () => number,
+    minScale: number,
+    maxScale: number,
+  ): void {
+    const scale = minScale + rand() * (maxScale - minScale);
+    const isRock = kind === 'rock';
+    this.kinds[kind].push({
+      x,
+      y: y - 0.12,
+      z,
+      yaw: rand() * Math.PI * 2,
+      scale,
+      trunkRadius: isRock ? 0.9 * scale : 0.22 * scale + 0.12,
+      trunkHeight: isRock ? 1.2 * scale : (kind === 'shrub' ? 1.0 : 2.6) * scale,
+    });
+  }
+
+  // ---------------------------------------------------------------- geometry
+
+  private buildMeshes(): void {
+    const geometries: Record<Kind, THREE.BufferGeometry> = {
+      pine: buildPine(),
+      broadleaf: buildBroadleaf(),
+      shrub: buildShrub(),
+      rock: buildRock(),
+    };
+
+    const material = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0,
+      flatShading: true,
+    });
+
+    const buckets = new Map<string, Placed[]>();
+    for (const kind of Object.keys(this.kinds) as Kind[]) {
+      for (const p of this.kinds[kind]) {
+        const cx = Math.floor((p.x + MAP) / CHUNK);
+        const cz = Math.floor((p.z + MAP) / CHUNK);
+        const key = `${kind}|${cx}|${cz}`;
+        const bucket = buckets.get(key);
+        if (bucket) bucket.push(p);
+        else buckets.set(key, [p]);
+      }
+    }
+
+    const matrix = new THREE.Matrix4();
+    const quat = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const scl = new THREE.Vector3();
+
+    for (const [key, items] of buckets) {
+      const [kindName, cxs, czs] = key.split('|');
+      const kind = kindName as Kind;
+      const cx = Number(cxs);
+      const cz = Number(czs);
+
+      const mesh = new THREE.InstancedMesh(geometries[kind], material, items.length);
+      mesh.name = `veg-${key}`;
+      mesh.castShadow = kind === 'pine' || kind === 'broadleaf';
+      mesh.receiveShadow = true;
+
+      for (let i = 0; i < items.length; i++) {
+        const p = items[i];
+        pos.set(p.x, p.y, p.z);
+        quat.setFromAxisAngle(UP, p.yaw);
+        scl.set(p.scale, p.scale, p.scale);
+        matrix.compose(pos, quat, scl);
+        mesh.setMatrixAt(i, matrix);
+      }
+
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      this.group.add(mesh);
+      this.meshes.push({ mesh, cx, cz });
+    }
+  }
+
+  // ---------------------------------------------------------------- streaming
+
+  /** Call once per frame with the player position. Cheap when nothing changed. */
+  update(playerPos: THREE.Vector3): void {
+    const cx = Math.floor((playerPos.x + MAP) / CHUNK);
+    const cz = Math.floor((playerPos.z + MAP) / CHUNK);
+    const key = `${cx},${cz}`;
+    if (key === this.lastChunkKey) return;
+    this.lastChunkKey = key;
+
+    // Only the immediate neighbourhood gets real colliders.
+    const wanted = new Set<string>();
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const wcx = cx + dx;
+        const wcz = cz + dz;
+        if (wcx < 0 || wcz < 0 || wcx > 3 || wcz > 3) continue;
+        const k = `${wcx},${wcz}`;
+        wanted.add(k);
+        if (!this.colliderChunks.has(k)) this.addChunkColliders(wcx, wcz, k);
+      }
+    }
+
+    for (const [k, colliders] of this.colliderChunks) {
+      if (wanted.has(k)) continue;
+      for (const c of colliders) this.world.removeCollider(c, false);
+      this.colliderChunks.delete(k);
+    }
+
+    // Shadow casting only matters near the player (shadow camera is ~48 m wide).
+    for (const { mesh, cx: mcx, cz: mcz } of this.meshes) {
+      const near = Math.abs(mcx - cx) <= 1 && Math.abs(mcz - cz) <= 1;
+      mesh.castShadow = near && (mesh.name.includes('pine') || mesh.name.includes('broadleaf'));
+    }
+  }
+
+  private addChunkColliders(cx: number, cz: number, key: string): void {
+    const colliders: RAPIER.Collider[] = [];
+
+    for (const kind of ['pine', 'broadleaf'] as Kind[]) {
+      for (const p of this.kinds[kind]) {
+        const pcx = Math.floor((p.x + MAP) / CHUNK);
+        const pcz = Math.floor((p.z + MAP) / CHUNK);
+        if (pcx !== cx || pcz !== cz) continue;
+
+        const desc = RAPIER.ColliderDesc.cylinder(p.trunkHeight * 0.5, p.trunkRadius).setTranslation(
+          p.x,
+          p.y + p.trunkHeight * 0.5,
+          p.z,
+        );
+        colliders.push(this.world.createCollider(desc, this.staticBody));
+      }
+    }
+
+    this.colliderChunks.set(key, colliders);
+  }
+
+  /** Total instances, useful for the startup report. */
+  get instanceCount(): number {
+    return this.meshes.reduce((sum, m) => sum + m.mesh.count, 0);
+  }
+
+  get meshCount(): number {
+    return this.meshes.length;
+  }
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+// ------------------------------------------------------------------ geometry
+
+function paint(source: THREE.BufferGeometry, color: string, jitter = 0.04): THREE.BufferGeometry {
+  // Rapier-style gotcha: mergeGeometries refuses to mix indexed and non-indexed
+  // inputs, and Icosahedron/Dodecahedron are non-indexed while Cylinder/Cone are
+  // indexed. Normalising to non-indexed here also gives the faceted low-poly
+  // shading the art direction wants.
+  const geo = source.index ? source.toNonIndexed() : source;
+  // THREE.Color already converts sRGB hex to linear on construction.
+  const base = new THREE.Color(color);
+  const count = geo.getAttribute('position').count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const k = 1 + (((i * 2654435761) % 1000) / 1000 - 0.5) * jitter * 2;
+    colors[i * 3] = clamp(base.r * k, 0, 1);
+    colors[i * 3 + 1] = clamp(base.g * k, 0, 1);
+    colors[i * 3 + 2] = clamp(base.b * k, 0, 1);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+function mergeOrThrow(parts: THREE.BufferGeometry[], label: string): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts);
+  if (!merged) throw new Error(`vegetation: failed to merge ${label} geometry`);
+  return merged;
+}
+
+function buildPine(): THREE.BufferGeometry {
+  const trunk = paint(new THREE.CylinderGeometry(0.16, 0.24, 2.4, 4, 1), '#4a3524');
+  trunk.translate(0, 1.2, 0);
+
+  const coneA = paint(new THREE.ConeGeometry(1.5, 2.6, 6, 1), '#2f5233');
+  coneA.translate(0, 2.6, 0);
+
+  const coneB = paint(new THREE.ConeGeometry(1.05, 2.2, 6, 1), '#3a6140');
+  coneB.translate(0, 4.0, 0);
+
+  return mergeOrThrow([trunk, coneA, coneB], 'pine');
+}
+
+function buildBroadleaf(): THREE.BufferGeometry {
+  const trunk = paint(new THREE.CylinderGeometry(0.18, 0.3, 2.0, 4, 1), '#513a26');
+  trunk.translate(0, 1.0, 0);
+
+  const crown = paint(new THREE.IcosahedronGeometry(1.75, 0), '#4c7a3a');
+  crown.scale(1.15, 0.95, 1.15);
+  crown.translate(0, 3.1, 0);
+
+  return mergeOrThrow([trunk, crown], 'broadleaf');
+}
+
+function buildShrub(): THREE.BufferGeometry {
+  const a = paint(new THREE.IcosahedronGeometry(0.75, 0), '#3f6b34');
+  a.scale(1.2, 0.8, 1.2);
+  a.translate(0, 0.55, 0);
+  return a;
+}
+
+function buildRock(): THREE.BufferGeometry {
+  const geo = paint(new THREE.DodecahedronGeometry(0.9, 0), '#6d6a63', 0.09);
+  geo.scale(1.2, 0.75, 1.0);
+  geo.translate(0, 0.35, 0);
+  return geo;
+}
+
+
+

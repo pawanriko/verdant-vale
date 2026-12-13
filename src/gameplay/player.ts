@@ -48,6 +48,9 @@ export class Player {
   private timeSinceGrounded = 0;
   private facing = 0;
 
+  /** External movement modifier: water slows the character, mud could later. */
+  speedMultiplier = 1;
+
   /** Interpolation snapshots for smooth rendering between physics steps. */
   prevPosition = new THREE.Vector3();
   currPosition = new THREE.Vector3();
@@ -112,7 +115,7 @@ export class Player {
     const hasInput = wish.lengthSq() > 0.0001;
     if (hasInput) wish.normalize();
 
-    const speed = input.running ? this.tuning.runSpeed : this.tuning.walkSpeed;
+    const speed = (input.running ? this.tuning.runSpeed : this.tuning.walkSpeed) * this.speedMultiplier;
     const accel = this.grounded ? this.tuning.groundAccel : this.tuning.airAccel;
 
     // Exponential approach keeps acceleration framerate independent.
@@ -174,34 +177,18 @@ export class Player {
     this.mesh.position.lerpVectors(this.prevPosition, this.currPosition, alpha);
   }
 
+  get verticalSpeed(): number {
+    return this.velocity.y;
+  }
+
+  get horizontalSpeed(): number {
+    return Math.hypot(this.velocity.x, this.velocity.z);
+  }
+
   teleport(x: number, y: number, z: number): void {
     this.body.setTranslation({ x, y, z }, true);
     this.currPosition.set(x, y, z);
     this.prevPosition.set(x, y, z);
     this.velocity.set(0, 0, 0);
-  }
-
-  /** Builds the Phase 0 stand-in body (replaced by a GLB in Phase 1). */
-  static createPlaceholderMesh(): THREE.Group {
-    const group = new THREE.Group();
-
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(RADIUS, HALF_HEIGHT * 2, 6, 14),
-      new THREE.MeshStandardMaterial({ color: '#e8e2d5', roughness: 0.7 }),
-    );
-    body.castShadow = true;
-    body.position.y = 0;
-    group.add(body);
-
-    // Nose marker so facing direction is readable while testing.
-    const nose = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.16, 0.3),
-      new THREE.MeshStandardMaterial({ color: '#c2553a', roughness: 0.6 }),
-    );
-    nose.position.set(0, 0.28, -0.34);
-    nose.castShadow = true;
-    group.add(nose);
-
-    return group;
   }
 }

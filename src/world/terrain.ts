@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Noise2D, clamp, lerp, smoothstep } from '../core/noise.ts';
+import { riverCenterX, riverSurfaceY } from './river-path.ts';
 
 export interface TerrainOptions {
   /** World extent in metres (square). */
@@ -49,13 +50,22 @@ export class Terrain {
     const ridges = n.ridged(x * 0.0021 + 11.3, z * 0.0021 - 4.7, 4);
     h += mountainMask * ridges * 138;
 
-    // Meandering river carved through the valley.
-    const riverX = Math.sin(z * 0.0034) * 74 + Math.sin(z * 0.011) * 17;
+    // River valley. Two stages so the water surface always has somewhere to
+    // sit: first flatten a broad floodplain around the meander, then carve the
+    // actual channel below the water line. The previous version only blended
+    // 90% toward a fixed bed, which on a 50 m hillside left the "riverbed"
+    // above the water plane - the river simply did not exist visually.
+    const riverX = riverCenterX(z);
     const dist = Math.abs(x - riverX);
-    const channel = 1 - smoothstep(16, 64, dist);
-    const bed = -6.5 + n.fbm(x * 0.009, z * 0.009, 3) * 1.4;
+    const waterY = riverSurfaceY(z);
 
-    return lerp(h, bed, channel * 0.9);
+    const plain = 1 - smoothstep(55, 175, dist);
+    h = lerp(h, waterY + 6.5, plain * 0.92);
+
+    const channel = 1 - smoothstep(11, 44, dist);
+    const bed = waterY - 3.2 + n.fbm(x * 0.011, z * 0.011, 3) * 1.1;
+
+    return lerp(h, bed, channel);
   }
 
   private sampleGrid(): Float32Array {
@@ -95,7 +105,7 @@ export class Terrain {
     return lerp(lerp(h00, h10, tx), lerp(h01, h11, tx), tz);
   }
 
-  /** Finds a reasonably flat, dry spot — used for the player spawn. */
+  /** Finds a reasonably flat, dry spot - used for the player spawn. */
   findSpawn(radius = 120): THREE.Vector3 {
     let best = new THREE.Vector3(0, 0, 0);
     let bestScore = -Infinity;
@@ -107,7 +117,7 @@ export class Terrain {
       const z = Math.sin(angle) * r;
 
       const h = this.heightAt(x, z);
-      if (h < 1.5) continue; // stay out of the river bed
+      if (h < riverSurfaceY(z) + 2) continue; // stay out of the river bed
 
       const slope =
         Math.abs(this.heightAt(x + 4, z) - h) + Math.abs(this.heightAt(x, z + 4) - h);
@@ -182,7 +192,8 @@ export class Terrain {
     const colors = new Float32Array(n * n * 3);
 
     const sand = new THREE.Color('#c8b285');
-    const grass = new THREE.Color('#5f8c3f');
+    const silt = new THREE.Color('#5a5a42');
+    const grass = new THREE.Color('#5b8a3d');
     const forest = new THREE.Color('#37612f');
     const rock = new THREE.Color('#6b6660');
     const snow = new THREE.Color('#eef2f5');
@@ -196,15 +207,28 @@ export class Terrain {
         const h = this.heights[v];
         const steep = 1 - clamp(normals.getY(v), 0, 1);
 
-        if (h < 0.9) out.copy(sand);
-        else if (h < 26) out.copy(grass).lerp(forest, smoothstep(8, 26, h));
-        else if (h < 62) out.copy(forest).lerp(rock, smoothstep(26, 62, h));
-        else if (h < 104) out.copy(rock).lerp(rock, 0);
-        else out.copy(rock).lerp(snow, smoothstep(104, 132, h));
+        const x = ix * this.cellSize - this.size * 0.5;
+        const z = iz * this.cellSize - this.size * 0.5;
+        const waterY = riverSurfaceY(z);
+        const toRiver = Math.abs(x - riverCenterX(z));
+
+        if (h < waterY - 0.35 && toRiver < 46) out.copy(silt);
+        else if (h < waterY + 1.2 && toRiver < 52) out.copy(sand);
+        else if (h < 30) out.copy(grass).lerp(forest, smoothstep(6, 30, h));
+        else if (h < 78) out.copy(forest);
+        else if (h < 118) out.copy(forest).lerp(rock, smoothstep(78, 118, h));
+        else out.copy(rock).lerp(snow, smoothstep(118, 142, h));
+
+        // The floodplain stays lush even where the altitude band would say
+        // otherwise, which is what makes the river read as a river.
+        if (h > waterY + 1.2 && toRiver < 70) {
+          tmp.copy(grass).lerp(forest, 0.25);
+          out.lerp(tmp, 1 - smoothstep(30, 70, toRiver));
+        }
 
         // Steep faces turn to bare rock regardless of altitude.
         tmp.copy(rock);
-        out.lerp(tmp, smoothstep(0.32, 0.62, steep));
+        out.lerp(tmp, smoothstep(0.45, 0.75, steep));
 
         // Subtle per-vertex variation so vertex colours do not look flat.
         const jitter = 1 + (this.noise.noise(ix * 0.35, iz * 0.35) * 0.055);
@@ -223,7 +247,7 @@ export class Terrain {
    * Rapier reads the buffer as a column-major matrix where the ROW index maps to
    * Z and the COLUMN index maps to X, so the natural row-major (iz * N + ix)
    * grid has to be transposed before handing it over. Getting this wrong still
-   * "works" — you just walk on a mirrored terrain — so `verifyColliderAlignment`
+   * "works" - you just walk on a mirrored terrain - so `verifyColliderAlignment`
    * in main.ts probes it at startup.
    */
   colliderDesc(): RAPIER.ColliderDesc {
@@ -243,3 +267,4 @@ export class Terrain {
     ).setFriction(1.0);
   }
 }
+

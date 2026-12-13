@@ -3,7 +3,13 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import GUI from 'lil-gui';
 import { Input } from './core/input.ts';
 import { Terrain } from './world/terrain.ts';
+import { River } from './world/water.ts';
+import { riverSurfaceY } from './world/river-path.ts';
+import { Vegetation } from './world/vegetation.ts';
+import { GrassField } from './world/grass.ts';
+import { SplashSystem } from './vfx/splash.ts';
 import { Player } from './gameplay/player.ts';
+import { Traveller } from './gameplay/character.ts';
 import { ThirdPersonCamera } from './gameplay/camera.ts';
 import './style.css';
 
@@ -20,7 +26,7 @@ async function boot(): Promise<void> {
   const loaderText = document.querySelector<HTMLDivElement>('#loader-text')!;
 
   // --- Physics ------------------------------------------------------------
-  loaderText.textContent = 'Starting physics…';
+  loaderText.textContent = 'Starting physics...';
   await RAPIER.init();
 
   const world = new RAPIER.World({ x: 0, y: -26, z: 0 });
@@ -70,21 +76,38 @@ async function boot(): Promise<void> {
   scene.add(sun.target);
 
   // --- Terrain ------------------------------------------------------------
-  loaderText.textContent = 'Sculpting terrain…';
+  loaderText.textContent = 'Sculpting terrain...';
   const terrain = new Terrain({ size: 1000, resolution: 256, seed: 20261313 });
   scene.add(terrain.mesh);
 
   const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
   world.createCollider(terrain.colliderDesc(), groundBody);
 
+  // --- World dressing ------------------------------------------------------
+  loaderText.textContent = 'Carving the river...';
+  const river = new River(terrain.size);
+  scene.add(river.mesh);
+  river.update(0, scene.fog as THREE.Fog);
+
+  loaderText.textContent = 'Planting the valley...';
+  const vegetation = new Vegetation(terrain, world, { density: 1 });
+  scene.add(vegetation.group);
+
+  loaderText.textContent = 'Growing grass...';
+  const grass = new GrassField(terrain, { radius: 30, tufts: 22000 });
+  scene.add(grass.mesh);
+
+  const splash = new SplashSystem();
+  scene.add(splash.points);
+
   // --- Player -------------------------------------------------------------
-  loaderText.textContent = 'Placing the traveller…';
+  loaderText.textContent = 'Placing the traveller...';
   const spawn = terrain.findSpawn();
   spawn.y += 1.1;
 
-  const playerMesh = Player.createPlaceholderMesh();
-  scene.add(playerMesh);
-  const player = new Player(world, spawn, playerMesh);
+  const traveller = new Traveller();
+  scene.add(traveller.group);
+  const player = new Player(world, spawn, traveller.group);
 
   const camRig = new ThirdPersonCamera(camera);
   camRig.yaw = Math.PI * 0.15;
@@ -99,6 +122,8 @@ async function boot(): Promise<void> {
   // --- Debug panel --------------------------------------------------------
   const settings = {
     shadows: true,
+    grass: true,
+    foliage: true,
     fogNear: 190,
     fogFar: 820,
     pixelRatio: Math.min(window.devicePixelRatio, 1.5),
@@ -106,6 +131,12 @@ async function boot(): Promise<void> {
   const gui = new GUI({ title: 'Verdant Vale' });
   gui.add(settings, 'shadows').onChange((v: boolean) => {
     sun.castShadow = v;
+  });
+  gui.add(settings, 'grass').onChange((v: boolean) => {
+    grass.mesh.visible = v;
+  });
+  gui.add(settings, 'foliage').onChange((v: boolean) => {
+    vegetation.group.visible = v;
   });
   gui.add(settings, 'fogNear', 40, 400).onChange((v: number) => {
     (scene.fog as THREE.Fog).near = v;
@@ -140,6 +171,21 @@ async function boot(): Promise<void> {
   // --- Warm up + verify ---------------------------------------------------
   verifyColliderAlignment(terrain, world);
 
+  // Dev-only handle for poking the scene from the console / automation.
+  (window as unknown as Record<string, unknown>).__vv = {
+    scene,
+    player,
+    terrain,
+    vegetation,
+    grass,
+    river,
+    splash,
+    renderer,
+    world,
+    camRig,
+    traveller,
+  };
+
   loader.style.opacity = '0';
   setTimeout(() => loader.remove(), 600);
 
@@ -149,6 +195,7 @@ async function boot(): Promise<void> {
   let frames = 0;
   let fpsTimer = 0;
   let fps = 0;
+  let splashTimer = 0;
 
   const sunOffset = new THREE.Vector3(60, 95, 45);
 
@@ -161,11 +208,29 @@ async function boot(): Promise<void> {
 
     accumulator += dt;
     let steps = 0;
+    let inWater = false;
     while (accumulator >= FIXED_DT && steps < MAX_STEPS) {
+      inWater = River.contains(player.position.x, player.position.y, player.position.z);
+      player.speedMultiplier = inWater ? 0.52 : 1;
+
       player.update(FIXED_DT, input, camRig.yawForMovement);
       world.step();
       accumulator -= FIXED_DT;
       steps++;
+
+      if (inWater && player.horizontalSpeed > 1.0) {
+        splashTimer -= FIXED_DT;
+        if (splashTimer <= 0) {
+          splashTimer = 0.09;
+          splash.emit(
+            player.position.x,
+            riverSurfaceY(player.position.z) + 0.06,
+            player.position.z,
+            3,
+            player.horizontalSpeed > 5 ? 1.5 : 1,
+          );
+        }
+      }
     }
     if (steps === MAX_STEPS) accumulator = 0; // drop the backlog, never spiral
 
@@ -173,7 +238,15 @@ async function boot(): Promise<void> {
 
     const alpha = accumulator / FIXED_DT;
     player.syncVisuals(alpha);
+    traveller.update(dt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed);
     camRig.update(dt, input, player.position, world, player.collider);
+
+    const t = now * 0.001;
+    const fog = scene.fog as THREE.Fog;
+    river.update(t, fog);
+    vegetation.update(player.position);
+    grass.update(t, player.position, fog);
+    splash.update(dt);
 
     // Shadow camera follows the player, snapped to shadow texels to avoid
     // shimmering while walking.
@@ -194,17 +267,17 @@ async function boot(): Promise<void> {
       fpsTimer = 0;
       const p = player.position;
       hud.textContent =
-        `${fps} fps · ${renderer.info.render.calls} calls · ` +
-        `${(renderer.info.render.triangles / 1000).toFixed(0)}k tris · ` +
+        `${fps} fps | ${renderer.info.render.calls} calls | ` +
+        `${(renderer.info.render.triangles / 1000).toFixed(0)}k tris | ` +
         `x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}` +
-        `${player.isGrounded ? '' : ' · airborne'}`;
+        `${player.isGrounded ? '' : ' | airborne'}`;
     }
   }
 
   requestAnimationFrame(frame);
 }
 
-/** Sky dome with a vertical gradient — cheap and matches the fog colour. */
+/** Sky dome with a vertical gradient - cheap and matches the fog colour. */
 function buildSky(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -321,3 +394,5 @@ boot().catch((err) => {
   const el = document.querySelector<HTMLDivElement>('#loader-text');
   if (el) el.textContent = `Failed to start: ${String(err)}`;
 });
+
+
