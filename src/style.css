@@ -152,6 +152,10 @@ body.locked #hint {
   display: grid;
   gap: 7px;
   width: 220px;
+  padding: 10px 12px;
+  background: rgba(10, 24, 18, 0.42);
+  border: 1px solid rgba(235, 223, 184, 0.14);
+  border-radius: 10px;
   pointer-events: none;
   color: #fff7e4;
   text-shadow: 0 1px 6px #243e37;
@@ -164,11 +168,21 @@ body.locked #hint {
 #cape-energy::-webkit-meter-optimum-value { background: #ffe3a4; border-radius: 12px; }
 body.touch-mode #hint { display: none; }
 #hud { top: 120px; }
-#area-name, #objective, #light-count, #journey-message {
+#area-name, #objective, #light-count, #journey-message, #player-name {
   position: fixed;
   color: #fff5dc;
-  text-shadow: 0 1px 5px #263f35;
+  background: rgba(10, 24, 18, 0.45);
+  border-radius: 6px;
+  text-shadow: 0 1px 5px #101f18;
   pointer-events: none;
+}
+#area-name, #objective, #light-count, #player-name { padding: 4px 10px; }
+#player-name {
+  left: max(24px, env(safe-area-inset-left));
+  top: 118px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .04em;
 }
 #area-name { top: 28px; left: 50%; transform: translateX(-50%); font-size: 17px; letter-spacing: .08em; }
 #objective { top: 58px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 12px; max-width: 45vw; }
@@ -233,7 +247,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   width: 128px; min-height: 48px; color: #fff5dc; background: rgba(28, 52, 42, 0.86);
   border: 1px solid rgba(194, 211, 165, 0.45); border-radius: 6px; cursor: pointer; touch-action: manipulation;
 }
-.full-map-close { min-height: 48px; min-width: 88px; }
+.full-map-close, .full-map-clear { min-height: 48px; min-width: 88px; }
 .full-map-canvas { max-width: 100%; height: auto; width: min(720px, 92vw, calc(100dvh - 92px)) !important; }
 .settings-panel .growth-row {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
@@ -268,6 +282,7 @@ body.photo-mode #journey-hud,
 body.photo-mode #area-name,
 body.photo-mode #objective,
 body.photo-mode #light-count,
+body.photo-mode #player-name,
 body.photo-mode #journey-message,
 body.photo-mode .settings-button,
 body.photo-mode #minimap,
@@ -278,14 +293,19 @@ body.photo-mode #hint,
 body.photo-mode .photo-button { display: none !important; }
 body.touch-mode .photo-button { display: none; }
 body:has(#full-map:not([hidden])) .touch-controls { display: none !important; }
-#journey-hud, #area-name, #objective, #light-count, .settings-button, #minimap, .minimap-button { transition: opacity .6s ease; }
+#journey-hud, #area-name, #objective, #light-count, #player-name, .settings-button, #minimap, .minimap-button { transition: opacity .6s ease; }
 body.ui-idle #journey-hud,
 body.ui-idle #area-name,
 body.ui-idle #objective,
 body.ui-idle #light-count,
+body.ui-idle #player-name,
 body.ui-idle .settings-button,
 body.ui-idle #minimap,
 body.ui-idle .minimap-button { opacity: .16; }
+/* Near-invisible chrome must not swallow taps meant for the world/camera. */
+body.ui-idle .settings-button,
+body.ui-idle #minimap,
+body.ui-idle .minimap-button { pointer-events: none !important; }
 @media (min-width: 700px) {
   .settings-panel { padding: 28px; scrollbar-gutter: stable; display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
   .settings-head, .settings-panel #resume { grid-column: 1 / -1; }
@@ -295,6 +315,7 @@ body.ui-idle .minimap-button { opacity: .16; }
   #hint { display: none; }
   #journey-hud { top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); width: 190px; }
   #area-name { top: 124px; font-size: 14px; width: 90%; text-align: center; }
+  #player-name { top: 152px; }
   #objective { top: 150px; max-width: 90vw; width: 90vw; }
   #light-count { right: max(16px, env(safe-area-inset-right)); top: 22px; font-size: 12px; }
   .settings-button { right: max(16px, env(safe-area-inset-right)); top: 52px; min-height: 48px; }
@@ -304,6 +325,7 @@ body.ui-idle .minimap-button { opacity: .16; }
 @media (orientation: landscape) and (max-height: 520px) {
   #journey-hud { top: max(12px, env(safe-area-inset-top)); left: max(18px, env(safe-area-inset-left)); width: 180px; }
   #journey-hud label { font-size: 13px; }
+  #player-name { top: 104px; left: max(18px, env(safe-area-inset-left)); font-size: 12px; }
   #cape-energy { width: 124px; }
   #area-name { top: max(10px, env(safe-area-inset-top)); font-size: 15px; width: 44vw; }
   #objective { top: 36px; max-width: 44vw; font-size: 11px; }

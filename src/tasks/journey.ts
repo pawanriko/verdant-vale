@@ -7,6 +7,7 @@ import type { Terrain } from '../world/terrain.ts';
 import { riverSurfaceY } from '../world/river-path.ts';
 import type { Player } from '../gameplay/player.ts';
 import type { Traveller } from '../gameplay/character.ts';
+import type { CollectBursts } from '../vfx/collect-burst.ts';
 
 export interface Landmark {
   id: 'lantern' | 'spirit' | 'bell' | 'star';
@@ -39,14 +40,16 @@ export class Journey {
   private readonly terrain: Terrain;
   private readonly player: Player;
   private readonly traveller: Traveller;
+  private readonly bursts?: CollectBursts;
 
   constructor(
     scene: THREE.Scene, terrain: Terrain,
-    player: Player, traveller: Traveller,
+    player: Player, traveller: Traveller, bursts?: CollectBursts,
   ) {
     this.terrain = terrain;
     this.player = player;
     this.traveller = traveller;
+    this.bursts = bursts;
     const spawn = terrain.findSpawn();
     const dry = (x: number, z: number) => {
       for (let i = 0; i < 30 && terrain.heightAt(x, z) < riverSurfaceY(z) + 2; i++) x += 3;
@@ -152,6 +155,8 @@ export class Journey {
     this.save.progress.discoveries = [];
     this.save.progress.sideQuests = [];
     this.save.progress.raceBest = null;
+    this.save.progress.raceRings = [];
+    this.save.progress.raceBonuses = 0;
     this.save.progress.waypoint = null;
     this.save.progress.cosmeticsOwned = ['fern'];
     this.save.progress.loot = [];
@@ -199,6 +204,7 @@ export class Journey {
         }
         this.player.rechargeCape(.35);
         this.traveller.playCollectFeedback();
+        this.bursts?.emit(p.x, p.y, p.z, '#ffd98a', 16, 2.2, 0.7);
         this.cooldown[i] = 18;
       }
       this.matrix.position.copy(p);
@@ -248,6 +254,7 @@ export class Journey {
     this.save.persist();
     this.player.rechargeCape(1);
     this.traveller.playCollectFeedback();
+    this.bursts?.emit(this.player.position.x, this.player.position.y + 1.2, this.player.position.z, '#ffe6a8', 34, 3.2, 1.0);
     this.say(text);
     this.onEvent(id === 'bell' ? 'bell' : 'task');
     this.syncCompleted();

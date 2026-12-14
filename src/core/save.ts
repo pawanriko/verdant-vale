@@ -17,6 +17,8 @@ export interface Profile {
 
 export interface Progress {
   version: 3;
+  /** Monotonic revision incremented on every persist; newest tab wins. */
+  rev: number;
   lights: string[];
   tasks: string[];
   cape: Cape;
@@ -33,12 +35,25 @@ export interface Progress {
   discoveries: string[];
   sideQuests: string[];
   raceBest: number | null;
+  raceRings: string[];
+  raceBonuses: number;
   waypoint: { x: number; z: number } | null;
   cosmeticsOwned: string[];
   loot: string[];
 }
 
 const KEY = 'verdant-vale-progress-v1';
+const BACKUP_KEY = 'verdant-vale-progress-v1-backup';
+
+function isUsableSave(raw: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (!data || typeof data !== 'object') return false;
+    const version = (data as { version?: unknown }).version;
+    return version === 1 || version === 2 || version === 3;
+  } catch { return false; }
+}
 export const TASK_IDS = ['lantern', 'spirit', 'bell', 'star'] as const;
 const CHARACTERS: CharacterVariant[] = ['sprout', 'wanderer', 'starling', 'stonekeeper'];
 const ACCESSORIES: Accessory[] = ['none', 'leaf-crown', 'lantern', 'scarf', 'staff'];
@@ -95,13 +110,13 @@ function idList(value: unknown): string[] {
 
 export function decodeProgress(raw: string | null): Progress {
   const fresh: Progress = {
-    version: 3, lights: [], tasks: [], cape: 'fern',
+    version: 3, rev: 0, lights: [], tasks: [], cape: 'fern',
     profile: defaultProfile(), realm: 'valley', realmsVisited: ['valley'],
     xp: 0, currency: 0, materials: { feather: 0, bloom: 0, stone: 0 },
     talents: { swift: 0, wings: 0, deepLight: 0 },
     gear: { windCharm: false, stoneBoots: false, secondWind: false },
     shrines: [], notes: [], discoveries: [], sideQuests: [],
-    raceBest: null, waypoint: null, cosmeticsOwned: ['fern'], loot: [],
+    raceBest: null, raceRings: [], raceBonuses: 0, waypoint: null, cosmeticsOwned: ['fern'], loot: [],
   };
   if (!raw) return fresh;
   try {
@@ -130,7 +145,7 @@ export function decodeProgress(raw: string | null): Progress {
         z: Math.min(490, Math.max(-490, value.waypoint.z)),
       } : null;
     return {
-      version: 3, tasks, lights, cape,
+      version: 3, rev: nonNegativeInt(value.rev), tasks, lights, cape,
       profile: sanitizeProfile(value.profile),
       realm, realmsVisited: visited,
       xp: nonNegativeInt(value.xp),
@@ -154,6 +169,8 @@ export function decodeProgress(raw: string | null): Progress {
       discoveries: idList(value.discoveries), sideQuests: idList(value.sideQuests),
       raceBest: typeof value.raceBest === 'number' && Number.isFinite(value.raceBest) && value.raceBest > 0
         ? value.raceBest : null,
+      raceRings: idList(value.raceRings),
+      raceBonuses: nonNegativeInt(value.raceBonuses, 999),
       waypoint,
       cosmeticsOwned: [...new Set(['fern', ...ownedCosmetics])],
       loot: idList(value.loot),
@@ -164,12 +181,54 @@ export function decodeProgress(raw: string | null): Progress {
 export class SaveStore {
   readonly progress: Progress;
   available = true;
+  /** Re-apply profile/talents/etc. after adopting another tab's newer save. */
+  onAdopt?: () => void;
   constructor() {
-    try { this.progress = decodeProgress(localStorage.getItem(KEY)); }
-    catch { this.available = false; this.progress = decodeProgress(null); }
+    let restored: Progress | undefined;
+    try {
+      const raw = localStorage.getItem(KEY);
+      const backup = localStorage.getItem(BACKUP_KEY);
+      if (isUsableSave(raw)) restored = decodeProgress(raw);
+      else if (backup !== null && isUsableSave(backup)) {
+        // Primary is corrupt/missing: recover the backup slot and heal primary.
+        restored = decodeProgress(backup);
+        try { localStorage.setItem(KEY, backup); } catch { /* keep playing from memory */ }
+      }
+    } catch { this.available = false; }
+    this.progress = restored ?? decodeProgress(null);
+    // Two-tab guard: adopt a newer revision written by another tab instead of
+    // later overwriting it with this tab's stale state.
+    (globalThis as { addEventListener?: Window['addEventListener'] }).addEventListener?.(
+      'storage',
+      (event: StorageEvent) => {
+        if (event.key !== KEY || !event.newValue || !isUsableSave(event.newValue)) return;
+        const incoming = decodeProgress(event.newValue);
+        if (incoming.rev > this.progress.rev) {
+          Object.assign(this.progress, incoming);
+          this.onAdopt?.();
+        }
+      },
+    );
   }
   persist(): void {
-    try { localStorage.setItem(KEY, JSON.stringify(this.progress)); this.available = true; }
-    catch { this.available = false; }
+    this.progress.rev++;
+    try {
+      const current = localStorage.getItem(KEY);
+      // Two-tab guard: if storage holds a revision at least as new as ours,
+      // another tab won the race — adopt it and abort this write.
+      if (current && isUsableSave(current)) {
+        const stored = decodeProgress(current);
+        if (stored.rev >= this.progress.rev) {
+          Object.assign(this.progress, stored);
+          this.onAdopt?.();
+          return;
+        }
+        // Rotate the previous good primary into the backup slot first, so one
+        // corrupt/torn write can never wipe progress.
+        localStorage.setItem(BACKUP_KEY, current);
+      }
+      localStorage.setItem(KEY, JSON.stringify(this.progress));
+      this.available = true;
+    } catch { this.available = false; }
   }
 }

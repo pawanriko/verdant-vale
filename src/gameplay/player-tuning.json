@@ -34,7 +34,7 @@
   "stepWidth": 0.25,
   "snapDistance": 0.5,
   "maxClimbDegrees": 52,
-  "minSlideDegrees": 36,
+  "minSlideDegrees": 52,
   "mass": 78,
   "worldBoundary": 490,
   "maxAltitude": 220

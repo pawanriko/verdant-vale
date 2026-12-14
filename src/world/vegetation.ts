@@ -258,13 +258,15 @@ export class Vegetation {
   private addChunkColliders(cx: number, cz: number, key: string): void {
     const colliders: RAPIER.Collider[] = [];
 
-    for (const kind of ['pine', 'broadleaf'] as Kind[]) {
+    for (const kind of ['pine', 'broadleaf', 'shrub', 'rock'] as Kind[]) {
       for (const p of this.kinds[kind]) {
         const pcx = Math.floor((p.x + MAP) / CHUNK);
         const pcz = Math.floor((p.z + MAP) / CHUNK);
         if (pcx !== cx || pcz !== cz) continue;
+        if (kind === 'rock' && p.scale < 0.6) continue; // only tiny pebbles stay walk-through clutter
+        const radius = kind === 'shrub' ? 0.85 * p.scale : p.trunkRadius;
 
-        const desc = RAPIER.ColliderDesc.cylinder(p.trunkHeight * 0.5, p.trunkRadius).setTranslation(
+        const desc = RAPIER.ColliderDesc.cylinder(p.trunkHeight * 0.5, radius).setTranslation(
           p.x,
           p.y + p.trunkHeight * 0.5,
           p.z,

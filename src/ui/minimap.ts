@@ -37,6 +37,7 @@ export class Minimap {
 
   onWaypoint?: (x: number, z: number) => void;
   onFastTravel?: (marker: MapMarker) => void;
+  onClearWaypoint?: () => void;
 
   private readonly background = document.createElement('canvas');
   private readonly fullBackground = document.createElement('canvas');
@@ -44,6 +45,7 @@ export class Minimap {
   private readonly overlay = document.createElement('div');
   private readonly panel = document.createElement('div');
   private readonly closeButton = document.createElement('button');
+  private readonly clearButton = document.createElement('button');
   private readonly coords = document.createElement('span');
 
   private readonly miniCtx: CanvasRenderingContext2D;
@@ -67,6 +69,10 @@ export class Minimap {
   };
   private readonly onCloseClick = (): void => {
     this.setOpen(false);
+  };
+  private readonly onClearClick = (event: MouseEvent): void => {
+    (event.currentTarget as HTMLElement).blur();
+    this.onClearWaypoint?.();
   };
   private readonly onOverlayClick = (event: MouseEvent): void => {
     if (event.target === this.overlay) this.setOpen(false);
@@ -95,6 +101,7 @@ export class Minimap {
     }
     if (nearest) {
       this.onFastTravel?.(nearest);
+      this.setOpen(false);
       return;
     }
     this.onWaypoint?.(clamp(worldX, -490, 490), clamp(worldZ, -490, 490));
@@ -165,6 +172,16 @@ export class Minimap {
     this.closeButton.style.border = '1px solid #a0b58d';
     this.closeButton.style.background = '#365646';
     this.closeButton.style.color = '#fff4d4';
+    this.clearButton.type = 'button';
+    this.clearButton.className = 'full-map-clear';
+    this.clearButton.textContent = 'Clear waypoint';
+    this.clearButton.setAttribute('aria-label', 'Clear waypoint');
+    this.clearButton.style.cursor = 'pointer';
+    this.clearButton.style.padding = '6px 14px';
+    this.clearButton.style.borderRadius = '4px';
+    this.clearButton.style.border = '1px solid #a0b58d';
+    this.clearButton.style.background = '#365646';
+    this.clearButton.style.color = '#fff4d4';
 
     const header = document.createElement('div');
     header.className = 'full-map-header';
@@ -172,7 +189,7 @@ export class Minimap {
     header.style.alignItems = 'center';
     header.style.gap = '14px';
     header.style.marginBottom = '10px';
-    header.append(title, this.coords, this.closeButton);
+    header.append(title, this.coords, this.clearButton, this.closeButton);
     // Push the close button to the far end of the header row.
     title.style.marginRight = 'auto';
 
@@ -221,6 +238,7 @@ export class Minimap {
     this.fullCanvas.addEventListener('click', this.onFullCanvasClick);
     this.button.addEventListener('click', this.onButtonClick);
     this.closeButton.addEventListener('click', this.onCloseClick);
+    this.clearButton.addEventListener('click', this.onClearClick);
     this.overlay.addEventListener('click', this.onOverlayClick);
     window.addEventListener('keydown', this.onKeyDown);
   }
@@ -250,7 +268,9 @@ export class Minimap {
     if (Number.isFinite(dt) && dt > 0) this.elapsed += dt;
 
     this.canvas.hidden = !visible;
-    this.button.hidden = !visible;
+    // The Map button stays reachable even when the live minimap is hidden,
+    // so the full map is never more than one tap away.
+    this.button.hidden = false;
 
     const needMini = visible;
     const needFull = this.openFull;
@@ -279,6 +299,7 @@ export class Minimap {
     this.fullCanvas.removeEventListener('click', this.onFullCanvasClick);
     this.button.removeEventListener('click', this.onButtonClick);
     this.closeButton.removeEventListener('click', this.onCloseClick);
+    this.clearButton.removeEventListener('click', this.onClearClick);
     this.overlay.removeEventListener('click', this.onOverlayClick);
     window.removeEventListener('keydown', this.onKeyDown);
     this.overlay.remove();

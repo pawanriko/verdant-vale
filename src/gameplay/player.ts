@@ -37,7 +37,11 @@ export class Player {
   private energy = 1;
   private mode: FlightMode = 'fall';
   private dashCooldown = 0;
-  private dashAirUsed = false;
+  private dashAirUsed = 0;
+  /** Air dashes allowed per airborne spell (level 3+ grants a second). */
+  airDashCharges = 1;
+  /** Set by main while boating/riding: dash is unavailable from a seat. */
+  seated = false;
   private dashTime = 0;
   private dashDirX = 0;
   private dashDirZ = -1;
@@ -139,18 +143,20 @@ export class Player {
 
     // Dash (F / touch): a short burst along wish or facing direction.
     this.dashCooldown -= dt;
-    if (this.grounded) this.dashAirUsed = false;
+    if (this.grounded) this.dashAirUsed = 0;
     const dashPressed = typeof input.consumeDash === 'function' ? input.consumeDash() : false;
-    if (dashPressed && this.dashCooldown <= 0 && (this.grounded || !this.dashAirUsed)) {
-      const dirX = hasInput ? wish.x : -Math.sin(this.facing);
-      const dirZ = hasInput ? wish.z : -Math.cos(this.facing);
+    if (dashPressed && !this.seated && !input.resting && this.dashCooldown <= 0 &&
+      (this.grounded || this.dashAirUsed < this.airDashCharges)) {
+      const wishLen = Math.hypot(wish.x, wish.z) || 1;
+      const dirX = hasInput ? wish.x / wishLen : -Math.sin(this.facing);
+      const dirZ = hasInput ? wish.z / wishLen : -Math.cos(this.facing);
       this.velocity.x += dirX * 7.5;
       this.velocity.z += dirZ * 7.5;
       this.dashDirX = dirX;
       this.dashDirZ = dirZ;
       this.dashTime = 0.22;
       this.dashCooldown = 1.0;
-      if (!this.grounded) this.dashAirUsed = true;
+      if (!this.grounded) this.dashAirUsed++;
     } else if (this.dashTime > 0) {
       // Hold dash velocity briefly so the burst reads as a dash, not a nudge
       // that ground friction immediately eats.

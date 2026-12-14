@@ -46,6 +46,7 @@ export class RealmPortals {
     flatShading: true,
   });
   private readonly colliders: RAPIER.Collider[] = [];
+  private readonly fountainJets: Array<{ mesh: THREE.Mesh; phase: number }> = [];
   private readonly portals: PortalEntry[] = [];
   private readonly islands: IslandEntry[] = [];
   private disposed = false;
@@ -112,6 +113,12 @@ export class RealmPortals {
   update(time: number, player: PortalTraveller, interact: boolean): boolean {
     if (this.disposed || !player?.position) return false;
     const t = Number.isFinite(time) ? time : 0;
+
+    // Fountain jets pulse like pouring water.
+    for (const jet of this.fountainJets) {
+      jet.mesh.scale.y = 1 + Math.sin(t * 9 + jet.phase) * 0.16;
+      (jet.mesh.material as THREE.MeshBasicMaterial).opacity = 0.52 + Math.sin(t * 13 + jet.phase) * 0.16;
+    }
 
     // Islands and the floating portal stay put: their Rapier colliders are
     // static, so any vertical bob would desync feet from the disc tops.
@@ -426,6 +433,21 @@ export class RealmPortals {
     this.colliders.push(this.world.createCollider(desc, this.groundBody));
   }
 
+  /** Hull collider matching a scaled-icosahedron visual (dunes, icebergs). */
+  private addScaledHullCollider(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number): void {
+    const geo = new THREE.IcosahedronGeometry(1, 1);
+    const positions = geo.getAttribute('position');
+    const points = new Float32Array(positions.count * 3);
+    for (let i = 0; i < positions.count; i++) {
+      points[i * 3] = cx + positions.getX(i) * sx;
+      points[i * 3 + 1] = cy + positions.getY(i) * sy;
+      points[i * 3 + 2] = cz + positions.getZ(i) * sz;
+    }
+    geo.dispose();
+    const desc = RAPIER.ColliderDesc.convexHull(points);
+    if (desc) this.addCollider(desc);
+  }
+
   // ------------------------------------------------------------------ dressing
 
   private buildFountain(
@@ -445,7 +467,16 @@ export class RealmPortals {
     batch.add(new THREE.CylinderGeometry(0.42 * s, 0.62 * s, 1.5 * s, 8), stoneHex, centre.x, groundY + 1.35 * s, centre.z);
     batch.add(new THREE.CylinderGeometry(1.1 * s, 0.62 * s, 0.38 * s, 12), '#a79b87', centre.x, groundY + 2.2 * s, centre.z);
     batch.add(new THREE.OctahedronGeometry(0.3 * s, 0), '#b3a78f', centre.x, groundY + 2.7 * s, centre.z);
-    batch.add(new THREE.ConeGeometry(0.2 * s, 1.05 * s, 8), waterHex, centre.x, groundY + 2.55 * s, centre.z);
+    // Animated jet (not merged) so the water visibly pours and shimmers.
+    const jetGeometry = new THREE.ConeGeometry(0.2 * s, 1.05 * s, 8);
+    jetGeometry.translate(0, 0.525 * s, 0);
+    const jet = new THREE.Mesh(jetGeometry, new THREE.MeshBasicMaterial({
+      color: waterHex, transparent: true, opacity: 0.6, depthWrite: false,
+    }));
+    jet.name = 'fountain-jet';
+    jet.position.set(centre.x, groundY + 2.1 * s, centre.z);
+    this.group.add(jet);
+    this.fountainJets.push({ mesh: jet, phase: centre.x * 0.13 + centre.z * 0.07 });
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       batch.add(
@@ -514,28 +545,84 @@ export class RealmPortals {
     );
   }
 
+  /** Terrain-following ground tint so snow/desert read as different ground. */
+  private buildGroundTint(terrain: Terrain, center: THREE.Vector3, radius: number, color: string, name: string): void {
+    const geometry = new THREE.PlaneGeometry(radius * 2, radius * 2, 28, 28);
+    geometry.rotateX(-Math.PI / 2);
+    const positions = geometry.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const x = center.x + positions.getX(i);
+      const z = center.z + positions.getZ(i);
+      positions.setXYZ(i, x, terrain.heightAt(x, z) + 0.07, z);
+    }
+    geometry.computeVertexNormals();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    const gradient = ctx.createRadialGradient(64, 64, 8, 64, 64, 64);
+    gradient.addColorStop(0, 'rgb(255,255,255)');
+    gradient.addColorStop(0.65, 'rgb(205,205,205)');
+    gradient.addColorStop(1, 'rgb(0,0,0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 128, 128);
+    const material = new THREE.MeshLambertMaterial({
+      color, transparent: true, opacity: 0.92,
+      alphaMap: new THREE.CanvasTexture(canvas),
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = name;
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 1;
+    this.group.add(mesh);
+  }
+
   private buildSnow(layout: RealmLayout, terrain: Terrain): void {
     const portal = layout.portalPosition;
     const lake = layout.lakePosition;
     if (!lake) return;
     const batch = new GeoBatch();
     const rand = mulberry32(7207);
-    const lakeGroundY = terrain.heightAt(lake.x, lake.z);
-    const lakeTopY = lakeGroundY + 0.3;
-
+    this.buildGroundTint(terrain, lake, 58, '#e9f2f6', 'snow-ground-tint');
+    // Frozen lake follows the terrain (no floating/buried flat disc), with a
+    // radial alpha edge; icebergs seat on their local ground height.
+    const lakeGeometry = new THREE.PlaneGeometry(25, 25, 20, 20);
+    lakeGeometry.rotateX(-Math.PI / 2);
+    {
+      const positions = lakeGeometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        const x = lake.x + positions.getX(i);
+        const z = lake.z + positions.getZ(i);
+        positions.setXYZ(i, x, terrain.heightAt(x, z) + 0.1, z);
+      }
+      lakeGeometry.computeVertexNormals();
+    }
+    const lakeCanvas = document.createElement('canvas');
+    lakeCanvas.width = lakeCanvas.height = 128;
+    const lakeCtx = lakeCanvas.getContext('2d')!;
+    const lakeGradient = lakeCtx.createRadialGradient(64, 64, 8, 64, 64, 64);
+    lakeGradient.addColorStop(0, 'rgb(255,255,255)');
+    lakeGradient.addColorStop(0.8, 'rgb(255,255,255)');
+    lakeGradient.addColorStop(1, 'rgb(0,0,0)');
+    lakeCtx.fillStyle = lakeGradient;
+    lakeCtx.fillRect(0, 0, 128, 128);
     const lakeMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(12.5, 13.5, 0.35, 20),
+      lakeGeometry,
       new THREE.MeshStandardMaterial({
         color: '#b7d9e8',
         roughness: 0.22,
         metalness: 0.05,
         transparent: true,
         opacity: 0.95,
+        alphaMap: new THREE.CanvasTexture(lakeCanvas),
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
       }),
     );
     lakeMesh.name = 'snow-frozen-lake';
-    lakeMesh.position.set(lake.x, lakeGroundY + 0.12, lake.z);
     lakeMesh.receiveShadow = true;
+    lakeMesh.renderOrder = 2;
     this.group.add(lakeMesh);
 
     // Icebergs riding on the frozen sheet.
@@ -548,12 +635,14 @@ export class RealmPortals {
       const sx = 2 + rand() * 2;
       const sy = 2.4 + rand() * 2.6;
       const sz = 1.8 + rand() * 1.6;
-      batch.add(new THREE.IcosahedronGeometry(1, 0), icebergColours[i % 3], x, lakeTopY + sy * 0.5, z, {
+      const icebergY = terrain.heightAt(x, z) + 0.1 + sy * 0.35;
+      batch.add(new THREE.IcosahedronGeometry(1, 0), icebergColours[i % 3], x, icebergY, z, {
         ry: rand() * 3,
         sx,
         sy,
         sz,
       });
+      this.addScaledHullCollider(x, icebergY, z, sx, sy, sz);
     }
 
     // Snowy rim rocks and pale cracks across the ice.
@@ -573,7 +662,7 @@ export class RealmPortals {
       const a = rand() * Math.PI * 2;
       const x = lake.x + Math.cos(a) * rand() * 6;
       const z = lake.z + Math.sin(a) * rand() * 6;
-      batch.add(new THREE.BoxGeometry(3 + rand() * 2.5, 0.07, 0.2), '#eef6fa', x, lakeTopY + 0.04, z, { ry: rand() * 3 });
+      batch.add(new THREE.BoxGeometry(3 + rand() * 2.5, 0.07, 0.2), '#eef6fa', x, terrain.heightAt(x, z) + 0.16, z, { ry: rand() * 3 });
     }
 
     // Frost pines ringing the portal clearing.
@@ -619,6 +708,7 @@ export class RealmPortals {
     const portal = layout.portalPosition;
     const oasis = layout.oasisPosition;
     if (!oasis) return;
+    this.buildGroundTint(terrain, oasis, 58, '#dbb57f', 'desert-ground-tint');
     const batch = new GeoBatch();
     const rand = mulberry32(9301);
 
@@ -640,6 +730,7 @@ export class RealmPortals {
         sy: dune.ry,
         sz: dune.rz,
       });
+      this.addScaledHullCollider(x, terrain.heightAt(x, z) - dune.ry * 0.35, z, dune.rx, dune.ry, dune.rz);
     }
     const insideDune = (x: number, z: number): boolean =>
       dunes.some((d) => Math.hypot((x - (portal.x + d.dx)) / (d.rx * 0.85), (z - (portal.z + d.dz)) / (d.rz * 0.85)) < 1);
@@ -659,6 +750,7 @@ export class RealmPortals {
       const leanX = Math.cos(ry);
       const leanZ = -Math.sin(ry);
       batch.add(new THREE.CylinderGeometry(0.34 * s, 0.4 * s, 3.2 * s, 7), '#5d8a52', x, y + 1.6 * s, z, { ry });
+      this.addCollider(RAPIER.ColliderDesc.cylinder(1.6 * s, 0.42 * s).setTranslation(x, y + 1.6 * s, z));
       batch.add(new THREE.SphereGeometry(0.34 * s, 7, 5), '#5d8a52', x, y + 3.2 * s, z);
       for (const side of [-1, 1]) {
         if (rand() < 0.25) continue;

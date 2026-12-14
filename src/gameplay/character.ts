@@ -76,6 +76,7 @@ export class Traveller {
   private flight = 0;
   private sitting = 0;
   private collection = 0;
+  private collectT = 0;
   private readonly capeMaterial = new THREE.MeshStandardMaterial({
     color: '#79a892', vertexColors: true, roughness: 0.95,
     side: THREE.DoubleSide, emissive: '#dca654',
@@ -136,13 +137,27 @@ export class Traveller {
 
   // ------------------------------------------------------------------ build
 
+  /** Per-variant silhouette factors (proportions beyond the group scale). */
+  private variantFactors(): {
+    torsoW: number; torsoH: number; headS: number; armR: number; armLen: number;
+    legR: number; hipX: number; shoulderX: number; hood: 'leaf' | 'round' | 'point' | 'beard';
+  } {
+    switch (this.appearanceState.variant) {
+      case 'sprout': return { torsoW: 1.18, torsoH: 0.9, headS: 1.14, armR: 0.9, armLen: 0.85, legR: 0.95, hipX: 0.105, shoulderX: 0.215, hood: 'leaf' };
+      case 'starling': return { torsoW: 0.82, torsoH: 1.15, headS: 0.92, armR: 0.8, armLen: 1.15, legR: 0.8, hipX: 0.1, shoulderX: 0.2, hood: 'point' };
+      case 'stonekeeper': return { torsoW: 1.35, torsoH: 0.95, headS: 1.05, armR: 1.35, armLen: 0.95, legR: 1.3, hipX: 0.14, shoulderX: 0.27, hood: 'beard' };
+      default: return { torsoW: 1, torsoH: 1, headS: 1, armR: 1, armLen: 1, legR: 1, hipX: 0.115, shoulderX: 0.235, hood: 'round' };
+    }
+  }
+
   private buildBody(): THREE.Mesh {
     const palette = paletteFor(this.appearanceState.outfit, this.appearanceState.hair);
+    const f = this.variantFactors();
 
-    const torso = tinted(new THREE.CylinderGeometry(0.19, 0.22, 0.56, 7), palette.jacket);
-    torso.translate(0, 0.3, 0);
+    const torso = tinted(new THREE.CylinderGeometry(0.19 * f.torsoW, 0.22 * f.torsoW, 0.56 * f.torsoH, 7), palette.jacket);
+    torso.translate(0, 0.3 * f.torsoH, 0);
 
-    const belt = tinted(new THREE.CylinderGeometry(0.225, 0.225, 0.07, 7), palette.belt);
+    const belt = tinted(new THREE.CylinderGeometry(0.225 * f.torsoW, 0.225 * f.torsoW, 0.07, 7), palette.belt);
     belt.translate(0, 0.04, 0);
 
     const bag = tinted(new THREE.IcosahedronGeometry(0.16, 1), palette.pack);
@@ -157,15 +172,15 @@ export class Traveller {
     neck.translate(0, 0.6, 0);
 
     const head = tinted(new THREE.IcosahedronGeometry(0.155, 1), palette.skin);
-    head.scale(0.92, 1.05, 0.95);
+    head.scale(0.92 * f.headS, 1.05 * f.headS, 0.95 * f.headS);
     head.translate(0, 0.73, 0);
 
     // Open hood: the forward hemisphere remains uncovered, not a face mask.
     const cap = tinted(new THREE.SphereGeometry(0.205, 12, 8, 0, Math.PI), palette.jacket);
-    cap.scale(1.05, 1.2, 1);
+    cap.scale(1.05 * f.headS, 1.2 * f.headS, f.headS);
     cap.translate(0, 0.74, 0.015);
     const hoodRim = tinted(new THREE.TorusGeometry(0.185, 0.025, 4, 12), palette.trim);
-    hoodRim.scale(1, 1.18, 1);
+    hoodRim.scale(f.headS, 1.18 * f.headS, 1);
     hoodRim.translate(0, 0.74, -0.035);
 
     const parts = [torso, belt, bag, roll, neck, head, cap, hoodRim];
@@ -187,6 +202,30 @@ export class Traveller {
       tuft.rotateZ(tiltZ);
       tuft.translate(x, y, z);
       parts.push(tuft);
+    }
+
+    // Variant-defining headwear silhouettes.
+    if (f.hood === 'leaf') {
+      for (const [lx, tilt] of [[-0.09, 0.5], [0, 0.1], [0.09, -0.5]] as Array<[number, number]>) {
+        const leaf = tinted(new THREE.ConeGeometry(0.055, 0.24, 5), '#5d9276');
+        leaf.translate(0, 0.1, 0);
+        leaf.rotateZ(tilt);
+        leaf.translate(lx, 0.9 * f.headS, 0.02);
+        parts.push(leaf);
+      }
+    } else if (f.hood === 'point') {
+      const point = tinted(new THREE.ConeGeometry(0.1, 0.38, 7), palette.jacket);
+      point.rotateX(0.35);
+      point.translate(0, 0.98 * f.headS, 0.06);
+      parts.push(point);
+    } else if (f.hood === 'beard') {
+      const beard = tinted(new THREE.ConeGeometry(0.13, 0.3, 7), palette.hair);
+      beard.rotateX(Math.PI);
+      beard.translate(0, 0.58 * f.headS, -0.13);
+      parts.push(beard);
+      const brow = tinted(new THREE.BoxGeometry(0.2, 0.05, 0.06), palette.hair);
+      brow.translate(0, 0.82 * f.headS, -0.14);
+      parts.push(brow);
     }
 
     const mesh = new THREE.Mesh(mergeOrThrow(parts, 'body'), characterMaterial);
@@ -214,28 +253,30 @@ export class Traveller {
     this.arms.length = 0;
 
     const palette = paletteFor(this.appearanceState.outfit, this.appearanceState.hair);
+    const f = this.variantFactors();
     for (const side of [-1, 1]) {
       const shoulder = new THREE.Group();
-      shoulder.position.set(side * 0.235, 0.48, 0);
+      shoulder.position.set(side * f.shoulderX, 0.48, 0);
       this.chest.add(shoulder);
 
       const upper = new THREE.Mesh(
-        tinted(new THREE.CylinderGeometry(0.062, 0.055, 0.3, 6), palette.jacket).translate(0, -0.15, 0),
+        tinted(new THREE.CylinderGeometry(0.062 * f.armR, 0.055 * f.armR, 0.3 * f.armLen, 6), palette.jacket)
+          .translate(0, -0.15 * f.armLen, 0),
         characterMaterial,
       );
       upper.castShadow = true;
       shoulder.add(upper);
 
       const elbow = new THREE.Group();
-      elbow.position.y = -0.3;
+      elbow.position.y = -0.3 * f.armLen;
       shoulder.add(elbow);
 
-      const fore = tinted(new THREE.CylinderGeometry(0.05, 0.045, 0.27, 6), palette.jacket).translate(
+      const fore = tinted(new THREE.CylinderGeometry(0.05 * f.armR, 0.045 * f.armR, 0.27 * f.armLen, 6), palette.jacket).translate(
         0,
-        -0.135,
+        -0.135 * f.armLen,
         0,
       );
-      const hand = tinted(new THREE.IcosahedronGeometry(0.055, 0), palette.skin).translate(0, -0.29, 0);
+      const hand = tinted(new THREE.IcosahedronGeometry(0.055, 0), palette.skin).translate(0, -0.29 * f.armLen, 0);
 
       const lower = new THREE.Mesh(mergeOrThrow([fore, hand], 'forearm'), characterMaterial);
       lower.castShadow = true;
@@ -265,13 +306,14 @@ export class Traveller {
     this.legs.length = 0;
 
     const palette = paletteFor(this.appearanceState.outfit, this.appearanceState.hair);
+    const f = this.variantFactors();
     for (const side of [-1, 1]) {
       const hip = new THREE.Group();
-      hip.position.set(side * 0.115, HIP_Y, 0);
+      hip.position.set(side * f.hipX, HIP_Y, 0);
       this.group.add(hip);
 
       const thigh = new THREE.Mesh(
-        tinted(new THREE.CylinderGeometry(0.085, 0.07, 0.38, 6), palette.pants).translate(0, -0.19, 0),
+        tinted(new THREE.CylinderGeometry(0.085 * f.legR, 0.07 * f.legR, 0.38, 6), palette.pants).translate(0, -0.19, 0),
         characterMaterial,
       );
       thigh.castShadow = true;
@@ -281,7 +323,7 @@ export class Traveller {
       knee.position.y = -0.38;
       hip.add(knee);
 
-      const shin = tinted(new THREE.CylinderGeometry(0.07, 0.055, 0.36, 6), palette.pants).translate(
+      const shin = tinted(new THREE.CylinderGeometry(0.07 * f.legR, 0.055 * f.legR, 0.36, 6), palette.pants).translate(
         0,
         -0.18,
         0,
@@ -589,7 +631,10 @@ export class Traveller {
     this.appearanceState.capeColor = hex;
   }
 
-  playCollectFeedback(): void { this.collection = 1; }
+  playCollectFeedback(): void {
+    this.collection = 1;
+    this.collectT = 1;
+  }
 
   // --------------------------------------------------------------- animate
 
@@ -598,11 +643,14 @@ export class Traveller {
     flightMode: FlightMode = grounded ? 'ground' : 'fall', resting = false, seated = false,
   ): void {
     dt = clamp(dt, 0, 0.1);
+    // Compensate variant group scaling so feet stay on the capsule bottom.
+    this.group.position.y += (CHARACTER_PRESETS[this.appearanceState.variant].scale[1] - 1) * 0.9;
     this.time += dt;
     if (grounded && this.airborne) this.landing = 1;
     this.airborne = !grounded;
     this.landing *= Math.exp(-dt * 9);
     this.collection *= Math.exp(-dt * 4);
+    if (this.collectT > 0) this.collectT = Math.max(0, this.collectT - dt / 0.55);
     const blend = 1 - Math.exp(-dt * 7);
     this.flight += ((flightMode === 'glide' || flightMode === 'fly' ? 1 : 0) - this.flight) * blend;
     this.sitting += (((resting && grounded) || seated ? 1 : 0) - this.sitting) * blend;
@@ -639,8 +687,11 @@ export class Traveller {
     this.damp((this.legs[1].elbow as THREE.Group).rotation, 'x', kneeR, dt, 16);
 
     // Arms counter-swing; a small elbow bend stops them reading as sticks.
+    // The collect gesture folds into the damp targets (never added after
+    // damping, which would accumulate into a spin): right arm raises forward.
+    const collectK = this.collectT > 0 ? Math.sin((1 - this.collectT) * Math.PI) : 0;
     const armL = grounded ? swingB * (0.5 * lift) : -0.9;
-    const armR = grounded ? swing * (0.5 * lift) : -0.55;
+    const armR = (grounded ? swing * (0.5 * lift) : -0.55) + 1.2 * collectK;
     this.damp(this.arms[0].pivot.rotation, 'x', armL, dt, 12);
     this.damp(this.arms[1].pivot.rotation, 'x', armR, dt, 12);
 
@@ -651,7 +702,8 @@ export class Traveller {
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1;
       const flap = flightMode === 'fly' ? Math.sin(this.time * 4.5) * 0.16 : 0;
-      this.damp(this.arms[i].pivot.rotation, 'z', side * (0.08 + this.flight * (1.1 + flap)), dt, 8);
+      this.damp(this.arms[i].pivot.rotation, 'z',
+        side * (0.08 + this.flight * (1.1 + flap)) + (i === 1 ? -0.45 * collectK : 0), dt, 8);
       this.damp(this.legs[i].pivot.rotation, 'z', side * this.sitting * 0.35, dt, 8);
       this.legs[i].pivot.position.y = HIP_Y - this.sitting * 0.43 - this.landing * 0.07;
     }
@@ -660,7 +712,7 @@ export class Traveller {
     // every step compresses the body once.
     const bob = grounded ? Math.abs(Math.sin(this.phase)) * 0.045 * this.gait : 0.02;
     const breathe = Math.sin(this.time * 1.8) * 0.006;
-    this.chest.position.y = HIP_Y + bob + breathe - this.sitting * 0.43 - this.landing * 0.07;
+    this.chest.position.y = HIP_Y + bob + breathe - this.sitting * 0.43 - this.landing * 0.07 + collectK * 0.05;
     this.damp(this.chest.rotation, 'x', (grounded ? -0.02 - this.gait * 0.14 : -0.1) - this.flight * 0.3, dt, 8);
     this.capeMaterial.emissiveIntensity = this.collection * 0.6;
     const positions = this.capeGeometry.getAttribute('position');

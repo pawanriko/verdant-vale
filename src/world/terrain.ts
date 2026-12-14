@@ -24,7 +24,7 @@ export class Terrain {
   readonly heights: Float32Array;
   readonly mesh: THREE.Group;
   private chunks: Array<{ mesh: THREE.Mesh; levels: THREE.BufferGeometry[]; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
-  private quality: 'low' | 'high' = 'high';
+  private quality: 'low' | 'high' | 'ultra' = 'high';
   private focus = new THREE.Vector3();
 
   private readonly noise: Noise2D;
@@ -41,7 +41,7 @@ export class Terrain {
     this.update(this.findSpawn());
   }
 
-  setQuality(quality: 'low' | 'high'): void {
+  setQuality(quality: 'low' | 'high' | 'ultra'): void {
     this.quality = quality;
     this.update(this.focus);
   }
@@ -53,8 +53,8 @@ export class Terrain {
       const dx = Math.max(chunk.minX - playerPosition.x, 0, playerPosition.x - chunk.maxX);
       const dz = Math.max(chunk.minZ - playerPosition.z, 0, playerPosition.z - chunk.maxZ);
       const distance = Math.hypot(dx, dz);
-      const near = this.quality === 'low' ? 65 : 95;
-      const mid = this.quality === 'low' ? 180 : 260;
+      const near = this.quality === 'low' ? 65 : this.quality === 'ultra' ? 150 : 95;
+      const mid = this.quality === 'low' ? 180 : this.quality === 'ultra' ? 360 : 260;
       const level = distance < near ? 0 : distance < mid ? 1 : this.quality === 'low' ? 3 : 2;
       chunk.mesh.geometry = chunk.levels[level];
     }

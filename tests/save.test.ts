@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeProgress, defaultProfile } from '../src/core/save.ts';
+import { decodeProgress, defaultProfile, SaveStore } from '../src/core/save.ts';
 import { decodePreferences } from '../src/core/preferences.ts';
 
 const fresh = {
-  version: 3, lights: [], tasks: [], cape: 'fern',
+  version: 3, rev: 0, lights: [], tasks: [], cape: 'fern',
   profile: defaultProfile(), realm: 'valley', realmsVisited: ['valley'],
   xp: 0, currency: 0, materials: { feather: 0, bloom: 0, stone: 0 },
   talents: { swift: 0, wings: 0, deepLight: 0 },
   gear: { windCharm: false, stoneBoots: false, secondWind: false },
   shrines: [], notes: [], discoveries: [], sideQuests: [],
-  raceBest: null, waypoint: null, cosmeticsOwned: ['fern'], loot: [],
+  raceBest: null, raceRings: [], raceBonuses: 0, waypoint: null, cosmeticsOwned: ['fern'], loot: [],
 };
 
 test('corrupt or future save falls back without throwing', () => {
@@ -44,6 +44,35 @@ test('profile and realm fields are sanitized', () => {
   assert.equal(decoded.profile.hair, '#aabbcc');
   assert.equal(decoded.profile.accessory, 'staff');
   assert.deepEqual(decoded.realmsVisited, ['snow']);
+});
+
+test('backup slot recovers corrupt primary and rotates on persist', () => {
+  const backing = new Map<string, string>();
+  const fake = {
+    getItem: (key: string) => backing.get(key) ?? null,
+    setItem: (key: string, value: string) => { backing.set(key, String(value)); },
+    removeItem: (key: string) => { backing.delete(key); },
+  };
+  (globalThis as Record<string, unknown>).localStorage = fake;
+  try {
+    const good = JSON.stringify({
+      version: 3, rev: 3, lights: ['light-1'], tasks: ['lantern'], cape: 'fern', xp: 42,
+    });
+    backing.set('verdant-vale-progress-v1', '{corrupt');
+    backing.set('verdant-vale-progress-v1-backup', good);
+    const save = new SaveStore();
+    assert.equal(save.progress.xp, 42);
+    assert.equal(save.progress.rev, 3);
+    assert.equal(backing.get('verdant-vale-progress-v1'), good);
+    save.progress.xp = 43;
+    save.persist();
+    assert.equal(JSON.parse(backing.get('verdant-vale-progress-v1-backup')!).xp, 42);
+    const written = JSON.parse(backing.get('verdant-vale-progress-v1')!);
+    assert.equal(written.xp, 43);
+    assert.equal(written.rev, 4);
+  } finally {
+    delete (globalThis as Record<string, unknown>).localStorage;
+  }
 });
 
 test('android preferences validate ranges and migrate legacy quality', () => {

@@ -9,7 +9,7 @@ import { riverCenterX, riverSurfaceY } from './river-path.ts';
 const LIFE = { flowers: 192, birds: 9, pollen: 160, pollenRadius: 23, animals: 6 };
 
 export interface GrazerState {
-  mesh: THREE.Mesh; x: number; z: number; heading: number; speed: number;
+  mesh: THREE.Group; legs: THREE.Mesh[]; x: number; z: number; heading: number; speed: number;
   phase: number; homeX: number; homeZ: number;
 }
 
@@ -20,6 +20,9 @@ export class WorldLife {
   private readonly player = { value: new THREE.Vector3() };
   private readonly terrain: Terrain;
   readonly animals: GrazerState[] = [];
+  private birdMaterial?: THREE.ShaderMaterial;
+  private pollenMaterial?: THREE.ShaderMaterial;
+  private waterfallMaterial?: THREE.ShaderMaterial;
 
   constructor(scene: THREE.Scene, terrain: Terrain) {
     this.terrain = terrain;
@@ -40,6 +43,15 @@ export class WorldLife {
     this.time.value = time;
     this.player.value.copy(playerPosition);
     this.animateAnimals(time, dt, playerPosition);
+  }
+
+  /** Day/night + weather tinting for birds, pollen and the waterfall. */
+  setLighting(color: THREE.Color, intensity: number): void {
+    const clamped = Math.min(2, Math.max(0.02, intensity));
+    for (const material of [this.birdMaterial, this.pollenMaterial, this.waterfallMaterial]) {
+      const uniform = material?.uniforms.uLightColor?.value as THREE.Color | undefined;
+      if (uniform) uniform.setRGB(color.r * clamped, color.g * clamped, color.b * clamped);
+    }
   }
 
   dispose(): void {
@@ -145,6 +157,7 @@ export class WorldLife {
         ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         time: this.time, origin: { value: new THREE.Vector3(spawn.x, spawn.y + 24, spawn.z) },
         tint: { value: new THREE.Color('#807965') },
+        uLightColor: { value: new THREE.Color(1, 1, 1) },
       },
       vertexShader: `
         #include <common>
@@ -166,6 +179,7 @@ export class WorldLife {
         }`,
       fragmentShader: solidFragment,
     });
+    this.birdMaterial = material;
     const flock = new THREE.Mesh(geometry, material);
     flock.name = 'meadow-birds';
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(spawn.x, spawn.y + 26, spawn.z), 42);
@@ -191,14 +205,13 @@ export class WorldLife {
       const antler = new THREE.CylinderGeometry(0.018, 0.032, 0.52, 4);
       antler.rotateZ(-0.55); antler.rotateX(side * 0.45); antler.translate(0.92, 1.68, side * 0.13); add(antler, '#cbb59a');
     }
-    for (const x of [-0.45, 0.45]) for (const z of [-0.22, 0.22]) {
-      const leg = new THREE.CylinderGeometry(0.05, 0.04, 0.78, 5);
-      leg.translate(x, 0.39, z); add(leg, '#75563f');
-    }
     const tail = new THREE.ConeGeometry(0.09, 0.34, 5);
     tail.rotateZ(2.45); tail.translate(-0.85, 1.0, 0); add(tail, '#6f5340');
     const geometry = merge(parts);
     const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    // Legs are separate pivoted meshes so the gait can swing them.
+    const legGeometry = colorGeometry(new THREE.CylinderGeometry(0.05, 0.04, 0.78, 5), '#75563f');
+    legGeometry.translate(0, -0.39, 0);
     const random = seeded(2026);
     for (let i = 0; i < LIFE.animals; i++) {
       const angle = (i / LIFE.animals) * Math.PI * 2 + random() * 0.5;
@@ -209,12 +222,22 @@ export class WorldLife {
       while (this.terrain.heightAt(x, z) < riverSurfaceY(z) + 2 && guard++ < 12) {
         x += (spawn.x - x) * 0.25; z += (spawn.z - z) * 0.25;
       }
-      const mesh = new THREE.Mesh(geometry, material);
+      const mesh = new THREE.Group();
       mesh.name = `grazer-${i}`;
+      mesh.add(new THREE.Mesh(geometry, material));
+      const legs: THREE.Mesh[] = [];
+      for (const lx of [-0.45, 0.45]) {
+        for (const lz of [-0.22, 0.22]) {
+          const leg = new THREE.Mesh(legGeometry, material);
+          leg.position.set(lx, 0.78, lz);
+          mesh.add(leg);
+          legs.push(leg);
+        }
+      }
       mesh.position.set(x, this.terrain.heightAt(x, z), z);
       this.group.add(mesh);
       this.animals.push({
-        mesh, x, z, heading: random() * Math.PI * 2, speed: 0,
+        mesh, legs, x, z, heading: random() * Math.PI * 2, speed: 0,
         phase: random() * 10, homeX: x, homeZ: z,
       });
     }
@@ -233,14 +256,21 @@ export class WorldLife {
       const homeDx = animal.homeX - animal.x;
       const homeDz = animal.homeZ - animal.z;
       const homeDist = Math.hypot(homeDx, homeDz);
-      if (homeDist > 16) {
+      // Avoid the river and steep ground ahead by steering back toward home.
+      const aheadX = animal.x + Math.cos(animal.heading) * 2.5;
+      const aheadZ = animal.z + Math.sin(animal.heading) * 2.5;
+      const aheadH = this.terrain.heightAt(aheadX, aheadZ);
+      const blocked = aheadH < riverSurfaceY(aheadZ) + 1.0 ||
+        Math.abs(aheadH - this.terrain.heightAt(animal.x, animal.z)) > 1.6;
+      if (blocked || homeDist > 16) {
         const desired = Math.atan2(homeDz, homeDx);
         let delta = desired - animal.heading;
         delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-        animal.heading += delta * Math.min(1, dt * 1.5);
+        animal.heading += delta * Math.min(1, dt * (blocked ? 3 : 1.5));
       }
-      animal.x += Math.cos(animal.heading) * animal.speed * dt;
-      animal.z += Math.sin(animal.heading) * animal.speed * dt;
+      const moveScale = blocked ? 0.35 : 1;
+      animal.x += Math.cos(animal.heading) * animal.speed * moveScale * dt;
+      animal.z += Math.sin(animal.heading) * animal.speed * moveScale * dt;
       const moving = animal.speed > 0.08;
       const bob = moving ? Math.abs(Math.sin(time * 5 + animal.phase * 4)) * 0.045 : 0;
       animal.mesh.position.set(animal.x, this.terrain.heightAt(animal.x, animal.z) + 0.02 + bob, animal.z);
@@ -248,6 +278,13 @@ export class WorldLife {
       animal.mesh.rotation.z = moving
         ? Math.sin(time * 5 + animal.phase * 4) * 0.025
         : Math.sin(time * 0.7 + animal.phase) * 0.055;
+      // Diagonal gait: legs 0+3 swing together, 1+2 opposite.
+      const gait = moving ? Math.min(1, animal.speed / 0.55) : 0;
+      const stride = time * 7 + animal.phase * 4;
+      for (let i = 0; i < animal.legs.length; i++) {
+        const offset = i === 0 || i === 3 ? 0 : Math.PI;
+        animal.legs[i].rotation.z = Math.sin(stride + offset) * 0.5 * gait;
+      }
     }
   }
 
@@ -266,6 +303,7 @@ export class WorldLife {
       uniforms: {
         ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         time: this.time, player: this.player, tint: { value: new THREE.Color('#f3d49e') },
+        uLightColor: { value: new THREE.Color(1, 1, 1) },
       },
       vertexShader: `
         #include <common>
@@ -287,16 +325,18 @@ export class WorldLife {
         #include <common>
         #include <fog_pars_fragment>
         uniform vec3 tint;
+        uniform vec3 uLightColor;
         varying float fade;
         void main() {
           float alpha = (1.0 - smoothstep(0.1, 0.5, length(gl_PointCoord - 0.5))) * fade * 0.5;
           if (alpha < 0.005) discard;
-          gl_FragColor = vec4(tint, alpha);
+          gl_FragColor = vec4(tint * uLightColor, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`,
     });
+    this.pollenMaterial = material;
     const pollen = new THREE.Points(geometry, material);
     pollen.name = 'ambient-pollen';
     pollen.frustumCulled = false;
@@ -336,6 +376,7 @@ export class WorldLife {
       uniforms: {
         ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         time: this.time, tint: { value: new THREE.Color('#e4eee0') },
+        uLightColor: { value: new THREE.Color(1, 1, 1) },
       },
       vertexShader: `
         #include <common>
@@ -355,18 +396,20 @@ export class WorldLife {
         #include <fog_pars_fragment>
         uniform float time;
         uniform vec3 tint;
+        uniform vec3 uLightColor;
         varying vec2 waterUv;
         void main() {
           float thread = pow(0.5 + 0.5 * sin(waterUv.x * 82.0 + sin(waterUv.y * 9.0 + time * 5.0)), 3.0);
           float fall = 0.5 + 0.5 * sin(waterUv.y * 45.0 + time * 13.0 + waterUv.x * 15.0);
           float edge = smoothstep(0.0, 0.13, waterUv.x) * smoothstep(0.0, 0.13, 1.0 - waterUv.x);
           float foam = 1.0 - smoothstep(0.0, 0.16, waterUv.y);
-          gl_FragColor = vec4(tint * (0.85 + 0.15 * fall), edge * (0.34 + thread * 0.35 + foam * 0.22));
+          gl_FragColor = vec4(tint * (0.85 + 0.15 * fall) * uLightColor, edge * (0.34 + thread * 0.35 + foam * 0.22));
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`,
     });
+    this.waterfallMaterial = material;
     const curtain = new THREE.Mesh(geometry, material);
     curtain.name = 'falling-spring-ribbon';
     this.group.add(curtain);
@@ -417,8 +460,9 @@ const solidFragment = `
   #include <common>
   #include <fog_pars_fragment>
   uniform vec3 tint;
+  uniform vec3 uLightColor;
   void main() {
-    gl_FragColor = vec4(tint, 1.0);
+    gl_FragColor = vec4(tint * uLightColor, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>

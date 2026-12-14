@@ -95,6 +95,9 @@ test('grass stays world-anchored and rooted across cell crossings; compact insta
       return result;
     };
     const before = collect();
+    // Simulate rendered frames clearing pending partial ranges before the move.
+    geometry.getAttribute('root').clearUpdateRanges();
+    geometry.getAttribute('shape').clearUpdateRanges();
     grass.update(1, spawn.clone().add(new THREE.Vector3(2, 0, 2)), fog);
     const after = collect();
     let shared = 0;
@@ -103,6 +106,10 @@ test('grass stays world-anchored and rooted across cell crossings; compact insta
     }
     assert.ok(shared > before.size * 0.8);
     const root = geometry.getAttribute('root') as THREE.InstancedBufferAttribute;
+    // A small move must stream only the entering column/row, not the whole
+    // buffer: partial update ranges stay a few KB, not ~222 KB at high quality.
+    const rangeBytes = root.updateRanges.reduce((sum, range) => sum + range.count * 4, 0);
+    assert.ok(rangeBytes > 0 && rangeBytes < 30000, `partial upload bytes=${rangeBytes}`);
     const version = root.version;
     grass.mesh.visible = false;
     grass.update(2, spawn.clone().add(new THREE.Vector3(2, 0, 2)), fog);

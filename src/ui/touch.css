@@ -43,20 +43,20 @@
   right: calc(max(16px, env(safe-area-inset-right)) + var(--actions-shift));
   bottom: max(20px, env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: repeat(2, minmax(76px, 1fr));
+  grid-template-columns: repeat(2, max-content);
   gap: 10px;
   transform: scale(var(--touch-scale));
   transform-origin: bottom right;
 }
 .touch-actions button {
-  min-width: 76px;
-  min-height: 52px;
-  padding: 12px 10px;
+  min-width: 68px;
+  min-height: 48px;
+  padding: 10px 8px;
   border-radius: 18px;
   border: 1px solid rgba(238, 245, 220, 0.65);
   background: rgba(22, 54, 56, 0.78);
   color: #f6f9e7;
-  font: 600 13px system-ui, sans-serif;
+  font: 600 12.5px system-ui, sans-serif;
   pointer-events: auto;
 }
 .touch-actions button.pressed { background: rgba(101, 135, 117, 0.92); }
@@ -75,6 +75,9 @@
   .touch-stick { width: 92px; bottom: max(14px, env(safe-area-inset-bottom)); }
   .touch-actions { bottom: max(12px, env(safe-area-inset-bottom)); gap: 8px; }
   .touch-actions button { min-height: 44px; padding: 6px 8px; font-size: 12px; }
+}
+@media (orientation: portrait) {
+  .touch-actions { transform: scale(calc(var(--touch-scale) * 0.88)); }
 }
 @media (max-height: 360px) {
   .touch-stick { width: 82px; }

@@ -6,7 +6,7 @@ export interface GrassOptions {
   radius?: number;
   tufts?: number;
   seed?: number;
-  quality?: 'low' | 'high';
+  quality?: 'low' | 'high' | 'ultra';
 }
 
 const HIDDEN = -9999;
@@ -27,6 +27,10 @@ export class GrassField {
   private readonly spacing: number;
   private readonly seed: number;
   private lastKey = '';
+  private lastMinGx = 0;
+  private lastMinGz = 0;
+  private hasOrigin = false;
+  private readonly dirtySlots = new Set<number>();
 
   private readonly uniforms: {
     uTime: { value: number };
@@ -35,6 +39,7 @@ export class GrassField {
     uFogNear: { value: number };
     uFogFar: { value: number };
     uFocus: { value: THREE.Vector2 };
+    uLightColor: { value: THREE.Color };
   };
 
   constructor(terrain: Terrain, options: GrassOptions = {}) {
@@ -42,7 +47,10 @@ export class GrassField {
     this.radius = options.radius ?? 30;
     const low = options.quality === 'low' || (options.quality === undefined &&
       typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
-    const tufts = Math.max(16, Math.min(options.tufts ?? 8000, low ? 3500 : 8000));
+    const tufts = Math.max(16, Math.min(
+      options.tufts ?? (options.quality === 'ultra' ? 12000 : 8000),
+      low ? 3500 : options.quality === 'ultra' ? 12000 : 8000,
+    ));
     this.side = Math.floor(Math.sqrt(tufts));
     this.spacing = this.radius * 2 / (this.side - 2);
     this.seed = options.seed ?? 5150;
@@ -74,6 +82,7 @@ export class GrassField {
       uFogNear: { value: 190 },
       uFogFar: { value: 820 },
       uFocus: { value: new THREE.Vector2() },
+      uLightColor: { value: new THREE.Color(1, 1, 1) },
     };
 
     const material = new THREE.ShaderMaterial({
@@ -88,13 +97,14 @@ export class GrassField {
         attribute vec4 shape;
         uniform float uTime;
         uniform vec2 uFocus;
+        uniform vec3 uLightColor;
         varying vec3 vColor;
         varying vec2 vUv;
         varying vec3 vWorld;
         varying float vFade;
 
         void main() {
-          vColor = color * shape.w;
+          vColor = color * shape.w * uLightColor;
           vUv = uv;
 
           float c = cos(shape.z), s = sin(shape.z);
@@ -162,10 +172,15 @@ export class GrassField {
     this.uniforms.uFogFar.value = fog.far;
 
     this.uniforms.uFocus.value.set(playerPos.x, playerPos.z);
+    // While hidden (non-valley realms) skip streaming entirely: partial
+    // update ranges would otherwise accumulate with no GPU upload to clear
+    // them. The last uploaded window stays authoritative until re-shown.
+    if (!this.mesh.visible) return;
     // Integer world cells determine every tuft, not a translated random patch.
     const cx = Math.floor(playerPos.x / this.spacing);
     const cz = Math.floor(playerPos.z / this.spacing);
-    const key = `${cx},${cz}`;
+    const half = Math.floor(this.side / 2);
+    const key = `${cx - half},${cz - half}`;
 
     if (key !== this.lastKey) {
       this.lastKey = key;
@@ -173,24 +188,81 @@ export class GrassField {
     }
   }
 
-  /** Re-seats every tuft on the terrain; sinks tufts that would stand in water. */
+  /** Day/night + weather tinting: multiply blade colour by the live light. */
+  setLighting(color: THREE.Color, intensity: number): void {
+    const clamped = Math.min(2, Math.max(0, intensity));
+    this.uniforms.uLightColor.value.setRGB(
+      color.r * clamped, color.g * clamped, color.b * clamped,
+    );
+  }
+
+  private slotOf(gx: number, gz: number): number {
+    const side = this.side;
+    return ((gx % side + side) % side) + ((gz % side + side) % side) * side;
+  }
+
+  private writeCell(gx: number, gz: number): void {
+    const rand = seeded(this.seed ^ Math.imul(gx, 73856093) ^ Math.imul(gz, 19349663));
+    const wx = (gx + rand()) * this.spacing;
+    const wz = (gz + rand()) * this.spacing;
+    const ground = this.terrain.heightAt(wx, wz);
+    const hidden = ground < riverSurfaceY(wz) + 0.12 ||
+      Math.abs(wx) > this.terrain.size / 2 || Math.abs(wz) > this.terrain.size / 2;
+    const i = this.slotOf(gx, gz);
+    this.roots.setXYZ(i, wx, hidden ? HIDDEN : ground, wz);
+    this.shapes.setXYZW(i, 0.15 + rand() * 0.1, 0.3 + rand() * 0.24,
+      rand() * Math.PI, 0.82 + rand() * 0.3);
+    this.dirtySlots.add(i);
+  }
+
+  /**
+   * Streams the tuft window over world cells. Slots are a hash of the cell
+   * (modulo the grid), so cells already in the window keep their slot and
+   * data: a one-cell move rewrites only the entering column/row (~side
+   * instances, a few KB via partial update ranges) instead of the whole
+   * ~222 KB buffer. A full rewrite only happens on teleports far away.
+   */
   private rebuildHeights(cx: number, cz: number): void {
-    for (let z = 0; z < this.side; z++) for (let x = 0; x < this.side; x++) {
-      const gx = cx + x - Math.floor(this.side / 2);
-      const gz = cz + z - Math.floor(this.side / 2);
-      const rand = seeded(this.seed ^ Math.imul(gx, 73856093) ^ Math.imul(gz, 19349663));
-      const wx = (gx + rand()) * this.spacing;
-      const wz = (gz + rand()) * this.spacing;
-      const ground = this.terrain.heightAt(wx, wz);
-      const hidden = ground < riverSurfaceY(wz) + 0.12 ||
-        Math.abs(wx) > this.terrain.size / 2 || Math.abs(wz) > this.terrain.size / 2;
-      const i = z * this.side + x;
-      this.roots.setXYZ(i, wx, hidden ? HIDDEN : ground, wz);
-      this.shapes.setXYZW(i, 0.15 + rand() * 0.1, 0.3 + rand() * 0.24,
-        rand() * Math.PI, 0.82 + rand() * 0.3);
+    const side = this.side;
+    const half = Math.floor(side / 2);
+    const minGx = cx - half;
+    const minGz = cz - half;
+    const full = !this.hasOrigin ||
+      Math.abs(minGx - this.lastMinGx) >= side ||
+      Math.abs(minGz - this.lastMinGz) >= side;
+
+    this.dirtySlots.clear();
+    if (full) {
+      for (let gz = minGz; gz < minGz + side; gz++) {
+        for (let gx = minGx; gx < minGx + side; gx++) this.writeCell(gx, gz);
+      }
+      this.roots.clearUpdateRanges();
+      this.shapes.clearUpdateRanges();
+      this.roots.needsUpdate = true;
+      this.shapes.needsUpdate = true;
+    } else {
+      const retainedGx0 = Math.max(minGx, this.lastMinGx);
+      const retainedGx1 = Math.min(minGx + side, this.lastMinGx + side);
+      // Newly entering columns (every row in the new window).
+      for (let gx = minGx; gx < minGx + side; gx++) {
+        if (gx >= this.lastMinGx && gx < this.lastMinGx + side) continue;
+        for (let gz = minGz; gz < minGz + side; gz++) this.writeCell(gx, gz);
+      }
+      // Newly entering rows (only the retained columns; entering columns done).
+      for (let gz = minGz; gz < minGz + side; gz++) {
+        if (gz >= this.lastMinGz && gz < this.lastMinGz + side) continue;
+        for (let gx = retainedGx0; gx < retainedGx1; gx++) this.writeCell(gx, gz);
+      }
+      for (const slot of this.dirtySlots) {
+        this.roots.addUpdateRange(slot * 3, 3);
+        this.shapes.addUpdateRange(slot * 4, 4);
+      }
+      this.roots.needsUpdate = true;
+      this.shapes.needsUpdate = true;
     }
-    this.roots.needsUpdate = true;
-    this.shapes.needsUpdate = true;
+    this.lastMinGx = minGx;
+    this.lastMinGz = minGz;
+    this.hasOrigin = true;
   }
 }
 

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Terrain } from './terrain.ts';
 import { riverCenterX, riverSurfaceY } from './river-path.ts';
+import type { CollectBursts } from '../vfx/collect-burst.ts';
+import RAPIER from '@dimforge/rapier3d-compat';
 
 export type MaterialKind = 'feather' | 'bloom' | 'stone';
 
@@ -56,6 +58,7 @@ interface NpcState {
   lastGreet: number;
   greetLines: readonly string[];
   greetIndex: number;
+  arm?: THREE.Mesh;
 }
 
 interface SpotOptions {
@@ -319,6 +322,9 @@ export class Exploration {
   });
   private readonly smokeTime = { value: 0 };
   private readonly collectedLootIds: Set<string>;
+  private readonly bursts?: CollectBursts;
+  private readonly physics?: { world: RAPIER.World; body: RAPIER.RigidBody };
+  private readonly colliders: RAPIER.Collider[] = [];
 
   private caveOutYaw = 0;
   private isBoating = false;
@@ -338,9 +344,13 @@ export class Exploration {
     terrain: Terrain,
     hooks: ExplorationHooks,
     initial: { litShrines: ReadonlySet<string>; discoveries: ReadonlySet<string>; collectedLoot: ReadonlySet<string> },
+    bursts?: CollectBursts,
+    physics?: { world: RAPIER.World; body: RAPIER.RigidBody },
   ) {
     this.terrain = terrain;
     this.hooks = hooks;
+    this.bursts = bursts;
+    this.physics = physics;
     this.collectedLootIds = new Set(initial.collectedLoot);
     for (const id of initial.discoveries) this.discoveries.add(id);
     if (initial.discoveries.has('mural')) {
@@ -515,6 +525,24 @@ export class Exploration {
     return this.boatPosition.clone();
   }
 
+  private addBoxCollider(x: number, y: number, z: number, hx: number, hy: number, hz: number, yaw = 0): void {
+    if (!this.physics) return;
+    this.colliders.push(this.physics.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+        .setTranslation(x, y, z)
+        .setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }),
+      this.physics.body,
+    ));
+  }
+
+  private addCylinderCollider(x: number, y: number, z: number, halfHeight: number, radius: number): void {
+    if (!this.physics) return;
+    this.colliders.push(this.physics.world.createCollider(
+      RAPIER.ColliderDesc.cylinder(halfHeight, radius).setTranslation(x, y, z),
+      this.physics.body,
+    ));
+  }
+
   /** End boating without interact (teleports, respawn, realm travel). */
   cancelBoating(): void {
     if (!this.isBoating) return;
@@ -554,6 +582,8 @@ export class Exploration {
         st.collected = true;
         this.collectedLootIds.add(st.id);
         st.mesh.visible = false;
+        const burstColor = st.material === 'feather' ? '#fff3d0' : st.material === 'bloom' ? '#ffb7c9' : '#d7e3e8';
+        this.bursts?.emit(st.mesh.position.x, st.mesh.position.y, st.mesh.position.z, burstColor, 16, 2.4, 0.7);
         this.hooks.onLoot(st.id, st.material);
       }
     }
@@ -564,6 +594,12 @@ export class Exploration {
       npc.mesh.position.y = npc.baseY + Math.sin(time * 2.1 + npc.phase) * 0.045;
       const dx = px - npc.position.x;
       const dz = pz - npc.position.z;
+      if (npc.arm) {
+        const nearPlayer = dx * dx + dz * dz < 81;
+        npc.arm.rotation.z = nearPlayer
+          ? -2.1 + Math.sin(time * 3.2 + npc.phase) * 0.35
+          : Math.sin(time * 1.3 + npc.phase) * 0.12;
+      }
       const targetYaw = dx * dx + dz * dz < 81 ? Math.atan2(dx, dz) : npc.homeYaw;
       let diff = targetYaw - npc.mesh.rotation.y;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -643,6 +679,7 @@ export class Exploration {
         st.beam.visible = true;
         st.beamMaterial.opacity = 0.16;
         st.crystalMaterial.emissiveIntensity = 2.4;
+        this.bursts?.emit(poi.position.x, poi.position.y + 3, poi.position.z, '#ffd98a', 34, 3.4, 1.0);
         this.hooks.onShrine(st.id);
         this.hooks.onToast('The shrine awakens, and a pillar of light rises.');
         return { consumed: true };
@@ -700,6 +737,10 @@ export class Exploration {
   }
 
   dispose(): void {
+    if (this.physics) {
+      for (const collider of this.colliders) this.physics.world.removeCollider(collider, false);
+      this.colliders.length = 0;
+    }
     this.group.removeFromParent();
     this.group.traverse((object) => {
       if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
@@ -858,6 +899,8 @@ export class Exploration {
         }
       }
 
+      this.addCylinderCollider(pos.x, pos.y + 0.35, pos.z, 0.35, 2.7);
+      this.addCylinderCollider(pos.x, pos.y + 2.3, pos.z, 1.1, 0.5);
       const hex = SHRINE_COLORS[i % SHRINE_COLORS.length];
       const lit = litShrines.has(poi.id);
       const crystalMaterial = new THREE.MeshStandardMaterial({
@@ -958,6 +1001,7 @@ export class Exploration {
           parts, new THREE.CylinderGeometry(0.42, 0.5, height, 7),
           shades[(k + i) % shades.length], wx, gy + height / 2 - 0.25, wz, rng() * Math.PI,
         );
+        this.addCylinderCollider(wx, gy + height / 2 - 0.25, wz, height / 2, 0.5);
       }
 
       // Fallen segments lying in the grass.
@@ -988,6 +1032,11 @@ export class Exploration {
       // Standing arch with a cracked lintel and a fallen lintel piece.
       this.addLocalPart(parts, new THREE.CylinderGeometry(0.5, 0.58, 3.4, 8), '#8b8d86', pos, baseYaw, -2.3, 1.55, 0);
       this.addLocalPart(parts, new THREE.CylinderGeometry(0.5, 0.58, 3.4, 8), '#7d7f76', pos, baseYaw, 2.3, 1.55, 0);
+      for (const lx of [-2.3, 2.3]) {
+        const wx = pos.x + lx * Math.cos(baseYaw);
+        const wz = pos.z - lx * Math.sin(baseYaw);
+        this.addCylinderCollider(wx, pos.y + 1.55, wz, 1.7, 0.55);
+      }
       this.addLocalPart(parts, new THREE.BoxGeometry(6.0, 0.75, 1.1), '#a3a292', pos, baseYaw, 0, 3.55, 0, 0, 0, 0.03);
       this.addLocalPart(parts, new THREE.BoxGeometry(2.2, 0.7, 1.0), '#6f7268', pos, baseYaw, 3.4, 0.28, 1.9, 0.5);
     }
@@ -1004,6 +1053,7 @@ export class Exploration {
       this.addLocalPart(parts, new THREE.BoxGeometry(0.8, 2.2, 0.5), '#6f7268', pos, yaw, -1.5, 0.9, -0.8, 0, -0.4);
       this.addLocalPart(parts, new THREE.BoxGeometry(0.8, 2.2, 0.5), '#6f7268', pos, yaw, 1.5, 0.9, -0.8, 0, -0.4);
 
+      this.addBoxCollider(pos.x, pos.y + 1.95, pos.z, 2.1, 1.55, 0.45, yaw);
       const face = new THREE.Mesh(
         new THREE.PlaneGeometry(3.5, 2.4),
         new THREE.MeshStandardMaterial({ map: muralTexture(i), roughness: 0.95 }),
@@ -1028,23 +1078,49 @@ export class Exploration {
     const perpX = Math.cos(yaw);
     const perpZ = -Math.sin(yaw);
 
-    // Two large boulders flanking a dark recess.
+    // Two large boulders flanking the mouth.
     const rockA = new THREE.DodecahedronGeometry(2.3, 0);
     rockA.scale(1.25, 1.0, 0.95);
-    const ax = pos.x + perpX * 2.6 - outX * 0.4;
-    const az = pos.z + perpZ * 2.6 - outZ * 0.4;
+    const ax = pos.x + perpX * 3.3 + outX * 0.2;
+    const az = pos.z + perpZ * 3.3 + outZ * 0.2;
     this.addPart(parts, rockA, '#6f7268', ax, this.terrain.heightAt(ax, az) + 0.9, az, rng() * Math.PI);
+    this.addCylinderCollider(ax, this.terrain.heightAt(ax, az) + 0.9, az, 0.95, 1.9);
 
     const rockB = new THREE.DodecahedronGeometry(2.3, 0);
     rockB.scale(1.05, 1.25, 1.0);
-    const bx = pos.x - perpX * 2.6 - outX * 0.4;
-    const bz = pos.z - perpZ * 2.6 - outZ * 0.4;
+    const bx = pos.x - perpX * 3.3 + outX * 0.2;
+    const bz = pos.z - perpZ * 3.3 + outZ * 0.2;
     this.addPart(parts, rockB, '#7d7f76', bx, this.terrain.heightAt(bx, bz) + 1.0, bz, rng() * Math.PI);
+    this.addCylinderCollider(bx, this.terrain.heightAt(bx, bz) + 1.0, bz, 1.05, 1.9);
 
-    // Dark recess disc behind the gap.
-    const discX = pos.x - outX * 1.1;
-    const discZ = pos.z - outZ * 1.1;
-    this.addPart(parts, new THREE.CircleGeometry(1.75, 24), '#0a0a0c', discX, pos.y + 1.55, discZ, yaw);
+    // A real walk-in tunnel: side walls, stepped roof slabs and a back wall
+    // enclose a small chamber the player can enter on foot (loot inside).
+    for (const sideSign of [-1, 1]) {
+      const wx = pos.x + perpX * 1.9 * sideSign - outX * 1.1;
+      const wz = pos.z + perpZ * 1.9 * sideSign - outZ * 1.1;
+      this.addPart(
+        parts, new THREE.BoxGeometry(0.9, 3.4, 4.4), sideSign < 0 ? '#676a5f' : '#74776c',
+        wx, this.terrain.heightAt(wx, wz) + 1.05, wz, yaw,
+      );
+      this.addBoxCollider(wx, this.terrain.heightAt(wx, wz) + 1.05, wz, 0.45, 1.7, 2.2, yaw);
+    }
+    const roofSteps: Array<[number, number]> = [[0.35, 2.95], [1.55, 3.15], [2.75, 3.35]];
+    for (const [inward, height] of roofSteps) {
+      const rx = pos.x - outX * inward;
+      const rz = pos.z - outZ * inward;
+      this.addPart(
+        parts, new THREE.BoxGeometry(4.7, 0.75, 1.7), '#5f6258',
+        rx, this.terrain.heightAt(rx, rz) + height, rz, yaw + (rng() - 0.5) * 0.12,
+      );
+      this.addBoxCollider(rx, this.terrain.heightAt(rx, rz) + height, rz, 2.35, 0.375, 0.85, yaw);
+    }
+    const backX = pos.x - outX * 3.5;
+    const backZ = pos.z - outZ * 3.5;
+    this.addPart(
+      parts, new THREE.BoxGeometry(4.9, 3.6, 0.9), '#55584f',
+      backX, this.terrain.heightAt(backX, backZ) + 1.55, backZ, yaw,
+    );
+    this.addBoxCollider(backX, this.terrain.heightAt(backX, backZ) + 1.55, backZ, 2.45, 1.8, 0.45, yaw);
 
     // Small rubble around the mouth.
     for (const off of [-3.6, -1.9, 2.1, 3.7]) {
@@ -1074,11 +1150,30 @@ export class Exploration {
         }
       }
     }
+    this.addBoxCollider(centerX + this.dockSide * 28, riverY + 0.9, z, 8, 0.45, 1.6);
     const moorX = centerX + this.dockSide * 20.5;
     this.addPart(
       parts, new THREE.CylinderGeometry(0.2, 0.24, 1.6, 7), '#5d3d24',
       moorX, riverY + 1.1, z + 2.3,
     );
+
+    // Stepping-stone crossing beside the dock: flat-topped pillars with real
+    // colliders so the river can be crossed on foot without wading speed.
+    for (let offset = -18; offset <= 18; offset += 3.6) {
+      const sx = centerX + offset;
+      const stoneZ = z + 7;
+      const centerY = riverY - 1.2;
+      this.addPart(
+        parts, new THREE.CylinderGeometry(1.7, 2.0, 3.2, 10), '#8d8578',
+        sx, centerY, stoneZ,
+      );
+      if (this.physics) {
+        this.colliders.push(this.physics.world.createCollider(
+          RAPIER.ColliderDesc.cylinder(1.6, 1.7).setTranslation(sx, centerY, stoneZ),
+          this.physics.body,
+        ));
+      }
+    }
   }
 
   private buildLoot(): void {
@@ -1129,9 +1224,8 @@ export class Exploration {
     this.addPart(parts, new THREE.CylinderGeometry(0.47, 0.49, 0.18, 8), '#5d3d24', 0, 0.92, 0);
     this.addPart(parts, new THREE.BoxGeometry(0.95, 0.35, 0.45), robe, 0, 1.55, 0);
     this.addPart(parts, new THREE.BoxGeometry(0.18, 0.75, 0.18), robe, -0.55, 1.18, 0.02, 0, 0, 0.12);
-    this.addPart(parts, new THREE.BoxGeometry(0.18, 0.75, 0.18), robe, 0.55, 1.18, 0.02, 0, 0, -0.12);
     this.addPart(parts, new THREE.SphereGeometry(0.11, 8, 6), skin, -0.62, 0.8, 0.05);
-    this.addPart(parts, new THREE.SphereGeometry(0.11, 8, 6), skin, 0.62, 0.8, 0.05);
+    // Right arm is the separate animated arm added by buildVillage.
 
     const head = new THREE.SphereGeometry(0.26, 12, 10);
     head.scale(0.9, 1.05, 0.95);
@@ -1182,6 +1276,7 @@ export class Exploration {
       const origin = toWorld(spec.x, spec.z);
       origin.y -= 0.12;
       const yaw = baseYaw + spec.dyaw;
+      this.addBoxCollider(origin.x, origin.y + 1.95, origin.z, 2.5, 1.55, 2.25, yaw);
 
       this.addLocalPart(parts, new THREE.BoxGeometry(5.3, 0.6, 4.8), '#6f7268', origin, yaw, 0, 0.3, 0);
       this.addLocalPart(parts, new THREE.BoxGeometry(5, 3, 4.5), spec.wall, origin, yaw, 0, 1.95, 0);
@@ -1228,6 +1323,20 @@ export class Exploration {
     // Market stall with a striped canopy.
     const stall = toWorld(3, 3);
     stall.y -= 0.05;
+    {
+      const sCos = Math.cos(baseYaw);
+      const sSin = Math.sin(baseYaw);
+      const counterX = stall.x + 0.55 * sSin;
+      const counterZ = stall.z + 0.55 * sCos;
+      this.addBoxCollider(counterX, stall.y + 0.55, counterZ, 2.2, 0.55, 0.65, baseYaw);
+      for (const px of [-2, 2]) {
+        for (const pz of [-1.1, 1.1]) {
+          this.addCylinderCollider(
+            stall.x + px * sCos + pz * sSin, stall.y + 1.3, stall.z - px * sSin + pz * sCos, 1.3, 0.18,
+          );
+        }
+      }
+    }
     for (const px of [-2, 2]) {
       for (const pz of [-1.1, 1.1]) {
         this.addLocalPart(parts, new THREE.BoxGeometry(0.18, 2.6, 0.18), '#5d3d24', stall, baseYaw, px, 1.3, pz);
@@ -1253,6 +1362,19 @@ export class Exploration {
     // Forge: stone hearth, hood and chimney, with the anvil out front.
     const forge = toWorld(-5, 11);
     forge.y -= 0.05;
+    {
+      const fCos = Math.cos(baseYaw);
+      const fSin = Math.sin(baseYaw);
+      const forgeLocalX = (lx: number, lz: number) => forge.x + lx * fCos + lz * fSin;
+      const forgeLocalZ = (lx: number, lz: number) => forge.z - lx * fSin + lz * fCos;
+      this.addBoxCollider(forgeLocalX(0, 0), forge.y + 0.5, forgeLocalZ(0, 0), 1.7, 0.5, 1.2, baseYaw);
+      this.addBoxCollider(forgeLocalX(0, -1.0), forge.y + 1.8, forgeLocalZ(0, -1.0), 1.7, 1.3, 0.25, baseYaw);
+      for (const sideSign of [-1, 1]) {
+        this.addBoxCollider(
+          forgeLocalX(sideSign * 1.55, 0), forge.y + 1.6, forgeLocalZ(sideSign * 1.55, 0), 0.25, 1.1, 1.1, baseYaw,
+        );
+      }
+    }
     this.addLocalPart(parts, new THREE.BoxGeometry(3.4, 1.0, 2.4), '#6f7268', forge, baseYaw, 0, 0.5, 0);
     this.addLocalPart(parts, new THREE.BoxGeometry(3.4, 2.6, 0.5), '#7d7f76', forge, baseYaw, 0, 1.8, -1.0);
     this.addLocalPart(parts, new THREE.BoxGeometry(0.5, 2.2, 2.2), '#7d7f76', forge, baseYaw, -1.55, 1.6, 0);
@@ -1275,9 +1397,11 @@ export class Exploration {
     );
     this.addLocalPart(parts, new THREE.CylinderGeometry(0.45, 0.5, 1.0, 8), '#7a5230', forge, baseYaw, 2.2, 0.5, 1.6);
     this.forgePosition.copy(toWorld(-5, 12.9));
+    this.addCylinderCollider(this.forgePosition.x, this.forgePosition.y + 0.6, this.forgePosition.z, 0.6, 0.5);
 
     // Village well.
     const well = toWorld(0, 0);
+    this.addCylinderCollider(well.x, well.y + 0.5, well.z, 0.5, 1.0);
     this.addLocalPart(parts, new THREE.CylinderGeometry(0.9, 1.0, 1.0, 8), '#7d7f76', well, baseYaw, 0, 0.5, 0);
     this.addLocalPart(parts, new THREE.CylinderGeometry(0.75, 0.75, 0.1, 8), '#1c2b33', well, baseYaw, 0, 0.98, 0);
     this.addLocalPart(parts, new THREE.BoxGeometry(0.16, 2.8, 0.16), '#5d3d24', well, baseYaw, -0.95, 1.4, 0);
@@ -1311,6 +1435,7 @@ export class Exploration {
       const midY = (a.y + b.y) / 2;
       this.addPart(parts, new THREE.BoxGeometry(0.12, 0.12, len), '#8a6138', (a.x + b.x) / 2, midY + 0.95, (a.z + b.z) / 2, yaw);
       this.addPart(parts, new THREE.BoxGeometry(0.12, 0.12, len), '#8a6138', (a.x + b.x) / 2, midY + 0.55, (a.z + b.z) / 2, yaw);
+      this.addBoxCollider((a.x + b.x) / 2, midY + 0.55, (a.z + b.z) / 2, 0.09, 0.55, len / 2, yaw);
     }
 
     // Flat stepping stones around the green.
@@ -1353,6 +1478,11 @@ export class Exploration {
       mesh.name = spec.role === 'vendor' ? 'npc-vendor' : `npc-villager-${i - 1}`;
       mesh.position.set(spec.pos.x, spec.pos.y, spec.pos.z);
       mesh.rotation.y = spec.yaw;
+      const armGeometry = new THREE.CylinderGeometry(0.07, 0.06, 0.62, 6);
+      armGeometry.translate(0, -0.31, 0);
+      const arm = new THREE.Mesh(armGeometry, new THREE.MeshLambertMaterial({ color: spec.robe }));
+      arm.position.set(0.34, 1.52, 0);
+      mesh.add(arm);
       this.group.add(mesh);
       this.npcStates.push({
         mesh,
@@ -1364,7 +1494,9 @@ export class Exploration {
         lastGreet: -Infinity,
         greetLines: spec.lines,
         greetIndex: 0,
+        arm,
       });
+      this.addCylinderCollider(spec.pos.x, spec.pos.y + 0.9, spec.pos.z, 0.9, 0.45);
     }
 
     // Chimney smoke: one Points draw, particles rise in the vertex shader.

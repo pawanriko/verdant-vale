@@ -21,6 +21,7 @@ export class River {
     uFogColor: { value: THREE.Color };
     uFogNear: { value: number };
     uFogFar: { value: number };
+    uLight: { value: THREE.Color };
   };
 
   constructor(size = 1000, width = 120, stations = 200) {
@@ -62,6 +63,7 @@ export class River {
       uFogColor: { value: new THREE.Color('#cfe0ee') },
       uFogNear: { value: 190 },
       uFogFar: { value: 820 },
+      uLight: { value: new THREE.Color(1, 1, 1) },
     };
 
     const material = new THREE.ShaderMaterial({
@@ -100,6 +102,7 @@ export class River {
         uniform float uFogNear;
         uniform float uFogFar;
         uniform float uTime;
+        uniform vec3 uLight;
         varying vec3 vWorld;
         varying float vWave;
         varying vec2 vUv;
@@ -127,10 +130,11 @@ export class River {
 
           float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.2);
 
-          // Shallow at the banks, deep in the channel.
-          float depthMix = smoothstep(3.0, 24.0, dx);
+          // Deep at the centreline, shallow at the banks.
+          float depthMix = 1.0 - smoothstep(3.0, 24.0, dx);
           vec3 color = mix(uShallow, uDeep, depthMix);
           color = mix(color, uSky, fresnel * 0.32);
+          color *= uLight;
 
           vec3 halfVec = normalize(viewDir + uSunDir);
           float spec = pow(max(dot(normal, halfVec), 0.0), 42.0);
@@ -158,11 +162,18 @@ export class River {
     this.mesh.name = 'river';
   }
 
-  update(time: number, fog: THREE.Fog): void {
+  update(time: number, fog: THREE.Fog, lightColor?: THREE.Color, intensity = 1, lightDir?: THREE.Vector3): void {
     this.uniforms.uTime.value = time;
     this.uniforms.uFogColor.value.copy(fog.color);
     this.uniforms.uFogNear.value = fog.near;
     this.uniforms.uFogFar.value = fog.far;
+    this.uniforms.uSky.value.copy(fog.color);
+    if (lightColor) {
+      const clamped = Math.max(0.05, intensity);
+      this.uniforms.uLight.value.copy(lightColor).multiplyScalar(clamped);
+      this.uniforms.uSunColor.value.copy(lightColor).multiplyScalar(clamped * 0.8);
+    }
+    if (lightDir) this.uniforms.uSunDir.value.copy(lightDir);
   }
 
   /** True when the given point is inside the water volume. */

@@ -43,7 +43,6 @@ const TARGETS: Record<WeatherKind, WeatherTarget> = {
 
 const KINDS: readonly WeatherKind[] = ['clear', 'cloudy', 'rain', 'fog', 'snow', 'thunderstorm'];
 const WEIGHTS: readonly number[] = [30, 22, 17, 11, 10, 10];
-const WEIGHT_TOTAL = 100;
 
 /** Precipitation field: 90 x 90 units around the player, 36 units tall. */
 const PARTICLE_COUNT = 1400;
@@ -60,6 +59,8 @@ function clamp01(value: number): number {
 export class WeatherSystem {
   mode: WeatherKind | 'auto' = 'auto';
   current: WeatherKind = 'clear';
+  /** Active realm id; auto/manual kinds are remapped to realm-sensible weather. */
+  realm = 'valley';
   onThunder?: () => void;
 
   /** Single reused snapshot returned by update()/getSnapshot(). */
@@ -75,6 +76,11 @@ export class WeatherSystem {
 
   private readonly points: THREE.Points;
   private readonly material: THREE.ShaderMaterial;
+  private readonly rainMesh: THREE.Mesh;
+  private readonly rainMaterial: THREE.ShaderMaterial;
+  private readonly sceneRef: THREE.Scene;
+  private boltMesh?: THREE.Mesh;
+  private boltMaterial?: THREE.MeshBasicMaterial;
   private readonly uniforms: {
     uTime: { value: number };
     uPlayer: { value: THREE.Vector3 };
@@ -93,6 +99,7 @@ export class WeatherSystem {
   private disposed = false;
 
   constructor(scene: THREE.Scene) {
+    this.sceneRef = scene;
     this.uniforms = {
       uTime: { value: 0 },
       uPlayer: { value: new THREE.Vector3() },
@@ -196,7 +203,7 @@ export class WeatherSystem {
 
           float shape = mix(rainShape, snowShape, uSnow);
           float alpha = shape * vFade * vDistFade * uPrecipitation
-            * mix(0.5, 0.85, uSnow);
+            * uSnow * 0.85;
           if (alpha < 0.004) discard;
 
           vec3 rainColor = vec3(0.62, 0.71, 0.82);
@@ -220,6 +227,90 @@ export class WeatherSystem {
     this.points.renderOrder = 5;
     this.points.visible = false;
     scene.add(this.points);
+
+    // Rain streaks: instanced cylindrical billboards (thin, wind-slanted
+    // quads) — square points read as chunky confetti at any size.
+    const rainGeometry = new THREE.InstancedBufferGeometry();
+    const quad = new THREE.PlaneGeometry(1, 1);
+    rainGeometry.index = quad.index;
+    rainGeometry.setAttribute('position', quad.getAttribute('position'));
+    rainGeometry.setAttribute('uv', quad.getAttribute('uv'));
+    rainGeometry.setAttribute('aBase', new THREE.InstancedBufferAttribute(positions, 3));
+    rainGeometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 3));
+    rainGeometry.instanceCount = PARTICLE_COUNT;
+    this.rainMaterial = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        attribute vec3 aBase;
+        attribute vec3 aSeed;
+        uniform float uTime;
+        uniform vec3 uPlayer;
+        uniform float uWind;
+        uniform float uFallSpeed;
+        varying vec2 vUvR;
+        varying float vFadeR;
+        void main() {
+          vUvR = uv;
+          vec2 windDir = normalize(vec2(0.83, 0.55));
+          vec2 xz = aBase.xz + windDir * (uTime * uWind * 5.0);
+          vec3 p;
+          p.xz = mod(xz - uPlayer.xz + ${(FIELD_SIZE / 2).toFixed(1)}, ${FIELD_SIZE.toFixed(1)})
+            - ${(FIELD_SIZE / 2).toFixed(1)} + uPlayer.xz;
+          float fall = uFallSpeed * (0.8 + aSeed.y * 0.4);
+          p.y = uPlayer.y - 3.0 + mod(aBase.y - uTime * fall, ${FIELD_HEIGHT.toFixed(1)});
+          float radial = length(p.xz - uPlayer.xz);
+          vFadeR = (1.0 - smoothstep(38.0, 45.0, radial)) * smoothstep(1.2, 5.0, length(p - cameraPosition));
+          vec3 viewDir = normalize(cameraPosition - p);
+          vec3 down = normalize(vec3(windDir.x * uWind * 0.55, -1.0, windDir.y * uWind * 0.55));
+          vec3 right = normalize(cross(down, viewDir));
+          float len = mix(0.55, 1.15, aSeed.x);
+          float wid = 0.016 + aSeed.z * 0.012;
+          vec3 world = p + right * (position.x * wid) + down * (position.y * len);
+          gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uPrecipitation;
+        uniform float uSnow;
+        uniform float uLightning;
+        varying vec2 vUvR;
+        varying float vFadeR;
+        void main() {
+          float edge = smoothstep(0.0, 0.35, vUvR.x) * smoothstep(1.0, 0.65, vUvR.x);
+          float ends = smoothstep(0.0, 0.25, vUvR.y) * smoothstep(1.0, 0.75, vUvR.y);
+          float alpha = edge * ends * vFadeR * uPrecipitation * (1.0 - uSnow) * 0.55;
+          if (alpha < 0.004) discard;
+          vec3 color = vec3(0.62, 0.72, 0.85) + uLightning * vec3(0.3, 0.35, 0.5);
+          gl_FragColor = vec4(color, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    this.rainMesh = new THREE.Mesh(rainGeometry, this.rainMaterial);
+    this.rainMesh.name = 'weather-rain-streaks';
+    this.rainMesh.frustumCulled = false;
+    this.rainMesh.renderOrder = 5;
+    this.rainMesh.visible = false;
+    scene.add(this.rainMesh);
+  }
+
+  setRealm(id: string): void {
+    this.realm = id;
+    // Manual modes re-derive from the requested mode so returning to a realm
+    // where it is allowed restores it; auto mode remaps the live kind.
+    this.current = this.mode === 'auto' ? this.remap(this.current) : this.remap(this.mode);
+  }
+
+  /** Kinds a realm cannot have: no snow in the desert, rain becomes snow up north. */
+  private remap(kind: WeatherKind): WeatherKind {
+    if (this.realm === 'desert' && kind === 'snow') return 'clear';
+    if (this.realm === 'snow' && (kind === 'rain' || kind === 'thunderstorm')) return 'snow';
+    if (this.realm === 'floating' && kind === 'snow') return 'clear';
+    return kind;
   }
 
   setMode(mode: WeatherKind | 'auto'): void {
@@ -230,7 +321,7 @@ export class WeatherSystem {
     } else {
       // The reported kind switches immediately; the numeric snapshot values
       // ease toward this kind's targets in update().
-      this.current = mode;
+      this.current = this.remap(mode);
     }
   }
 
@@ -271,7 +362,7 @@ export class WeatherSystem {
 
       const snowK = 1 - Math.exp(-step * 2);
       this.snowAmount += ((this.current === 'snow' ? 1 : 0) - this.snowAmount) * snowK;
-      const targetFall = this.current === 'thunderstorm' ? 27 : 20;
+      const targetFall = this.current === 'thunderstorm' ? 34 : this.current === 'rain' ? 27 : 20;
       this.fallSpeed += (targetFall - this.fallSpeed) * snowK;
     }
 
@@ -286,6 +377,7 @@ export class WeatherSystem {
         if (this.strikeTimer <= 0) {
           snap.lightning = 0.7 + Math.random() * 0.3;
           this.strikeTimer = 5 + Math.random() * 9;
+          this.spawnBolt(playerPosition);
           this.onThunder?.();
         }
       }
@@ -300,7 +392,12 @@ export class WeatherSystem {
     u.uSnow.value = clamp01(this.snowAmount);
     u.uFallSpeed.value = this.fallSpeed * (1 - u.uSnow.value) + 2.4 * u.uSnow.value;
     u.uLightning.value = snap.lightning;
-    this.points.visible = snap.precipitation > 0.015;
+    this.points.visible = snap.precipitation > 0.015 && this.snowAmount > 0.03;
+    this.rainMesh.visible = snap.precipitation > 0.015 && this.snowAmount < 0.9;
+    if (this.boltMesh && this.boltMaterial) {
+      this.boltMaterial.opacity = Math.min(1, snap.lightning) * 0.95;
+      this.boltMesh.visible = snap.lightning > 0.03;
+    }
 
     return snap;
   }
@@ -309,20 +406,66 @@ export class WeatherSystem {
     return this.snapshot;
   }
 
+  /** Regenerates a jagged bolt tube around the player for each strike. */
+  private spawnBolt(at: THREE.Vector3): void {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 90 + Math.random() * 70;
+    const topX = at.x + Math.cos(angle) * dist;
+    const topZ = at.z + Math.sin(angle) * dist;
+    const points: THREE.Vector3[] = [];
+    const segments = 9;
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const jitter = 10 * (1 - t * 0.4);
+      points.push(new THREE.Vector3(
+        topX + (Math.random() - 0.5) * jitter,
+        at.y + 85 - t * 105,
+        topZ + (Math.random() - 0.5) * jitter,
+      ));
+    }
+    const geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 28, 0.22, 5, false);
+    if (!this.boltMesh || !this.boltMaterial) {
+      this.boltMaterial = new THREE.MeshBasicMaterial({
+        color: '#dfe9ff', transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      });
+      this.boltMesh = new THREE.Mesh(geometry, this.boltMaterial);
+      this.boltMesh.name = 'lightning-bolt';
+      this.boltMesh.frustumCulled = false;
+      this.boltMesh.renderOrder = 6;
+      this.sceneRef.add(this.boltMesh);
+    } else {
+      this.boltMesh.geometry.dispose();
+      this.boltMesh.geometry = geometry;
+    }
+    this.boltMesh.visible = true;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.points.removeFromParent();
     this.points.geometry.dispose();
     this.material.dispose();
+    this.rainMesh.removeFromParent();
+    this.rainMesh.geometry.dispose();
+    this.rainMaterial.dispose();
+    if (this.boltMesh) {
+      this.boltMesh.removeFromParent();
+      this.boltMesh.geometry.dispose();
+      this.boltMaterial?.dispose();
+    }
   }
 
   /** Weighted pick excluding the current kind, so auto mode always changes. */
   private pickNextKind(): WeatherKind {
-    let roll = Math.random() * (WEIGHT_TOTAL - WEIGHTS[KINDS.indexOf(this.current)]);
+    const weights = WEIGHTS.map((weight, i) => this.remap(KINDS[i]) === KINDS[i] ? weight : 0);
+    if (this.realm === 'snow') weights[KINDS.indexOf('snow')] += 25;
+    const total = weights.reduce((sum, weight) => sum + weight, 0) - weights[KINDS.indexOf(this.current)];
+    let roll = Math.random() * Math.max(1, total);
     for (let i = 0; i < KINDS.length; i++) {
       if (KINDS[i] === this.current) continue;
-      roll -= WEIGHTS[i];
+      roll -= weights[i];
       if (roll <= 0) return KINDS[i];
     }
     return this.current === 'clear' ? 'cloudy' : 'clear';

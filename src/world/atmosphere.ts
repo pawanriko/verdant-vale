@@ -37,6 +37,7 @@ export class Atmosphere {
         time: { value: 0 }, player: { value: new THREE.Vector3() },
         ivory: { value: new THREE.Color('#fff3d9') },
         apricot: { value: new THREE.Color('#edc5a2') },
+        uLightColor: { value: new THREE.Color(1, 1, 1) },
       },
       vertexShader: `
         #include <common>
@@ -66,6 +67,7 @@ export class Atmosphere {
         #include <fog_pars_fragment>
         uniform vec3 ivory;
         uniform vec3 apricot;
+        uniform vec3 uLightColor;
         varying vec2 cloudUv;
         varying float fade;
         void main() {
@@ -74,7 +76,7 @@ export class Atmosphere {
           float lobes = 0.82 + 0.18 * cos(p.x * 9.0 + p.y * 3.0);
           float alpha = body * lobes * (1.0 - smoothstep(0.65, 1.0, length(p))) * fade * 0.42;
           if (alpha < 0.003) discard;
-          gl_FragColor = vec4(mix(apricot, ivory, smoothstep(-0.8, 0.7, p.y)), alpha);
+          gl_FragColor = vec4(mix(apricot, ivory, smoothstep(-0.8, 0.7, p.y)) * uLightColor, alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
@@ -85,6 +87,14 @@ export class Atmosphere {
     // Centers wrap in the shader; CPU geometry bounds cannot describe them.
     this.mesh.frustumCulled = false;
     scene.add(this.mesh);
+  }
+
+  /** Day/night + weather tinting so clouds darken under the moon/storms. */
+  setLighting(color: THREE.Color, intensity: number): void {
+    const clamped = Math.min(2, Math.max(0.02, intensity));
+    (this.material.uniforms.uLightColor.value as THREE.Color).setRGB(
+      color.r * clamped, color.g * clamped, color.b * clamped,
+    );
   }
 
   /** Absolute elapsed seconds, not delta seconds. */

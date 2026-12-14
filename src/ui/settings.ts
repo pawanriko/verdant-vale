@@ -130,7 +130,7 @@ export class Settings {
       return element;
     };
 
-    select<QualityPreset>('#quality', v => { prefs.quality = v; });
+    select<QualityPreset>('#quality', v => { prefs.quality = v; this.refresh(); });
     select<string>('#fpsLimit', v => { prefs.fpsLimit = Number(v) as AndroidPreferences['fpsLimit']; });
     range('#renderScale', v => { prefs.renderScale = v / 100; }, '#renderScaleValue');
     check('#adaptive', v => { prefs.adaptiveResolution = v; });
@@ -140,7 +140,13 @@ export class Settings {
     select<AndroidPreferences['grade']>('#grade', v => { prefs.grade = v; });
     select<AndroidPreferences['weatherMode']>('#weather', v => { prefs.weatherMode = v; });
     check('#lockTime', v => { prefs.lockTime = v; });
-    range('#timeOfDay', v => { prefs.timeOfDay = (v % 24) / 24; }, '#timeValue');
+    range('#timeOfDay', v => {
+      prefs.timeOfDay = (v % 24) / 24;
+      // Moving the slider locks time so the change is visible immediately.
+      prefs.lockTime = true;
+      const lock = q<HTMLInputElement>('#lockTime');
+      if (lock) lock.checked = true;
+    }, '#timeValue');
     select<string>('#dayLength', v => { prefs.dayLength = Number(v); });
     check('#map', v => { prefs.mapVisible = v; });
     range('#cameraSensitivity', v => { prefs.cameraSensitivity = v / 100; });
@@ -235,6 +241,10 @@ export class Settings {
     setCheck('#adaptive', prefs.adaptiveResolution);
     setCheck('#shadows', prefs.shadows);
     setCheck('#effects', prefs.effects);
+    // Bloom is definitionally off on Balanced (it bypasses the post chain for
+    // weaker phones), so its controls are disabled there instead of looking dead.
+    q<HTMLInputElement>('#bloom').disabled = prefs.quality === 'balanced';
+    q<HTMLInputElement>('#effects').disabled = prefs.quality === 'balanced';
     setRange('#bloom', Math.round(prefs.bloomStrength * 100));
     setSelect('#grade', prefs.grade);
     setSelect('#weather', prefs.weatherMode);

@@ -44,7 +44,7 @@ export class SplashSystem {
         void main() {
           vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = uSize * (1.0 / max(-mv.z, 0.001)) * 8.0;
+          gl_PointSize = clamp(uSize * (1.0 / max(-mv.z, 0.001)) * 8.0, 1.0, 26.0);
           gl_Position = projectionMatrix * mv;
         }
       `,

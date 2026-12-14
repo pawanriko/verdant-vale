@@ -43,15 +43,27 @@ const GRADES: Record<ColorGrade, { exposure: number; saturation: number; contras
   mono: { exposure: 1.02, saturation: 0, contrast: 1.13, tint: [1.03, 0.99, 0.9] },
 };
 
-/** Optional HDR bloom/grade chain. Balanced settings bypass it entirely. */
+/**
+ * Optional HDR bloom/grade chain. Nothing is allocated until effects or a
+ * non-natural grade actually need it: the composer (and its full-size HDR
+ * targets) is created lazily, bloom render targets exist only while bloom is
+ * on and at half resolution, and everything is disposed again when the chain
+ * is bypassed (Balanced preset renders directly with zero post allocation).
+ */
 export class PostProcessing {
-  private readonly composer: EffectComposer;
-  private readonly bloom: UnrealBloomPass;
-  private readonly grade: ShaderPass;
+  private composer: EffectComposer | undefined;
+  private bloom: UnrealBloomPass | undefined;
+  private grade: ShaderPass | undefined;
   private effectsEnabled = false;
+  private bloomStrength = 0.45;
   private gradeName: ColorGrade = 'natural';
+  private width = 1;
+  private height = 1;
+  private pixelRatio = 1;
 
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.Camera;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -59,49 +71,113 @@ export class PostProcessing {
     camera: THREE.Camera,
   ) {
     this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
     // Accumulate scene + pass statistics, then reset once per presented frame
     // in render(); otherwise the HUD only sees the final fullscreen pass.
     this.renderer.info.autoReset = false;
-    this.composer = new EffectComposer(renderer);
-    this.composer.addPass(new RenderPass(scene, camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.55, 0.78);
-    this.composer.addPass(this.bloom);
-    this.grade = new ShaderPass(GRADE_SHADER);
-    this.composer.addPass(this.grade);
-    this.composer.addPass(new OutputPass());
     this.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
   }
 
+  private ensureComposer(): EffectComposer {
+    if (!this.composer) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.grade = new ShaderPass(GRADE_SHADER);
+      this.applyGrade(this.gradeName);
+      this.composer.addPass(this.grade);
+      this.composer.addPass(new OutputPass());
+      this.composer.setPixelRatio(this.pixelRatio);
+      this.composer.setSize(this.width, this.height);
+    }
+    return this.composer;
+  }
+
+  private ensureBloom(): void {
+    const composer = this.ensureComposer();
+    if (!this.bloom) {
+      this.bloom = new UnrealBloomPass(
+        new THREE.Vector2(this.width * this.pixelRatio, this.height * this.pixelRatio),
+        this.bloomStrength, 0.55, 0.78,
+      );
+      // Insert directly after the RenderPass.
+      composer.passes.splice(1, 0, this.bloom);
+      this.bloom.setSize(this.width * this.pixelRatio, this.height * this.pixelRatio);
+    }
+    this.bloom.enabled = true;
+    this.bloom.strength = this.bloomStrength;
+  }
+
+  private removeBloom(): void {
+    if (!this.bloom) return;
+    const index = this.composer?.passes.indexOf(this.bloom) ?? -1;
+    if (this.composer && index >= 0) this.composer.passes.splice(index, 1);
+    this.bloom.dispose();
+    this.bloom = undefined;
+  }
+
+  private disposeComposer(): void {
+    if (!this.composer) return;
+    this.removeBloom();
+    for (const pass of this.composer.passes) pass.dispose?.();
+    this.composer.dispose();
+    this.composer = undefined;
+    this.grade = undefined;
+  }
+
+  private applyGrade(grade: ColorGrade): void {
+    this.gradeName = grade;
+    const preset = GRADES[grade];
+    if (this.grade) {
+      this.grade.uniforms.uExposure.value = preset.exposure;
+      this.grade.uniforms.uSaturation.value = preset.saturation;
+      this.grade.uniforms.uContrast.value = preset.contrast;
+      (this.grade.uniforms.uTint.value as THREE.Vector3).set(...preset.tint);
+    }
+    this.renderer.toneMappingExposure = 1.05 * preset.exposure;
+  }
+
   setSize(width: number, height: number, pixelRatio: number): void {
-    this.composer.setPixelRatio(pixelRatio);
-    this.composer.setSize(width, height);
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    this.pixelRatio = pixelRatio;
+    if (this.composer) {
+      this.composer.setPixelRatio(pixelRatio);
+      this.composer.setSize(this.width, this.height);
+      // EffectComposer.setSize resets every pass to full size; re-apply the
+      // physical size so UnrealBloomPass's internal halving lands on half of
+      // the composer's physical resolution.
+      this.bloom?.setSize(this.width * this.pixelRatio, this.height * this.pixelRatio);
+    }
   }
 
   setEffects(enabled: boolean, strength: number): void {
     this.effectsEnabled = enabled;
-    this.bloom.enabled = enabled;
-    this.bloom.strength = strength;
+    this.bloomStrength = strength;
+    if (enabled) this.ensureBloom();
+    else this.removeBloom();
+    if (!this.enabled) this.disposeComposer();
   }
 
   setGrade(grade: ColorGrade): void {
-    this.gradeName = grade;
-    const preset = GRADES[grade];
-    this.grade.uniforms.uExposure.value = preset.exposure;
-    this.grade.uniforms.uSaturation.value = preset.saturation;
-    this.grade.uniforms.uContrast.value = preset.contrast;
-    (this.grade.uniforms.uTint.value as THREE.Vector3).set(...preset.tint);
-    this.renderer.toneMappingExposure = 1.05 * preset.exposure;
+    this.applyGrade(grade);
+    if (this.enabled) this.ensureComposer();
+    else this.disposeComposer();
+    if (this.effectsEnabled) this.ensureBloom();
   }
 
   get enabled(): boolean { return this.effectsEnabled || this.gradeName !== 'natural'; }
 
+  /** Diagnostic for tests/QA: whether post render targets currently exist. */
+  get allocated(): boolean { return this.composer !== undefined; }
+
   render(scene: THREE.Scene, camera: THREE.Camera): void {
     this.renderer.info.reset();
-    if (this.enabled) this.composer.render();
+    if (this.enabled) this.ensureComposer().render();
     else this.renderer.render(scene, camera);
   }
 
   dispose(): void {
-    this.composer.dispose();
+    this.disposeComposer();
   }
 }

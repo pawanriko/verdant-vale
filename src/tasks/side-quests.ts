@@ -8,6 +8,7 @@ export interface SideQuestHooks {
 
 const RACE_START_DISTANCE = 6;
 const RACE_PASS_DISTANCE = 2.8;
+const RACE_TIMEOUT_SECONDS = 180;
 
 type RaceState = 'idle' | 'running';
 
@@ -40,6 +41,7 @@ export class SideQuests {
   private readonly lookTarget = new THREE.Vector3();
 
   private raceState: RaceState = 'idle';
+  private raceSuppressed = false;
   private nextRing = 0;
   private raceElapsed = 0;
   private time = 0;
@@ -72,6 +74,31 @@ export class SideQuests {
   /** Index of the next ring to pass through (0 whenever the race is idle). */
   get raceNext(): number {
     return this.nextRing;
+  }
+
+  get raceRunning(): boolean {
+    return this.raceState === 'running';
+  }
+
+  get raceElapsedSeconds(): number {
+    return this.raceElapsed;
+  }
+
+  get ringsTotal(): number {
+    return this.ringPositions.length;
+  }
+
+  /** Cancels a running race with no reward (also used by the 3-minute timeout). */
+  cancelRace(): void {
+    if (this.raceState !== 'running') return;
+    this.raceState = 'idle';
+    this.nextRing = 0;
+    this.raceElapsed = 0;
+    // Stay cancelled while the player remains at the start ring; approaching
+    // again from outside the start radius re-arms the race.
+    this.raceSuppressed = true;
+    this.syncRings();
+    this.hooks.toast('Wind race cancelled — the rings rest until you return.');
   }
 
   onNote(id: string): void {
@@ -125,7 +152,9 @@ export class SideQuests {
 
     if (this.raceState === 'idle') {
       const startDistanceSq = RACE_START_DISTANCE * RACE_START_DISTANCE;
-      if (this.distanceSq(playerPosition, this.ringPositions[0]) <= startDistanceSq) {
+      const startDistSq = this.distanceSq(playerPosition, this.ringPositions[0]);
+      if (startDistSq > startDistanceSq) this.raceSuppressed = false;
+      if (!this.raceSuppressed && startDistSq <= startDistanceSq) {
         this.raceState = 'running';
         this.nextRing = 0;
         this.raceElapsed = 0;
@@ -135,11 +164,23 @@ export class SideQuests {
 
     if (this.raceState === 'running') {
       this.raceElapsed += step;
-      const passDistanceSq = RACE_PASS_DISTANCE * RACE_PASS_DISTANCE;
-      if (this.distanceSq(playerPosition, this.ringPositions[this.nextRing]) <= passDistanceSq) {
-        this.hooks.award(5, 0);
-        this.nextRing++;
-        if (this.nextRing >= this.ringPositions.length) this.finishRace();
+      if (this.raceElapsed > RACE_TIMEOUT_SECONDS) {
+        this.cancelRace();
+        this.hooks.toast('The wind race faded (3 minutes) — return to the golden ring to try again.');
+      } else {
+        const passDistanceSq = RACE_PASS_DISTANCE * RACE_PASS_DISTANCE;
+        if (this.distanceSq(playerPosition, this.ringPositions[this.nextRing]) <= passDistanceSq) {
+          // Per-ring XP is paid once per ring ever (persisted), so repeated
+          // race starts cannot farm it.
+          const ringId = `ring-${this.nextRing}`;
+          if (!this.progress.raceRings.includes(ringId)) {
+            this.progress.raceRings.push(ringId);
+            this.persist();
+            this.hooks.award(5, 0);
+          }
+          this.nextRing++;
+          if (this.nextRing >= this.ringPositions.length) this.finishRace();
+        }
       }
     }
 
@@ -158,13 +199,28 @@ export class SideQuests {
 
   private finishRace(): void {
     const elapsed = this.raceElapsed;
-    const best = this.progress.raceBest === null ? elapsed : Math.min(this.progress.raceBest, elapsed);
+    const previousBest = this.progress.raceBest;
+    const best = previousBest === null ? elapsed : Math.min(previousBest, elapsed);
+    const isRecord = previousBest === null || elapsed < previousBest;
     this.progress.raceBest = best;
+    // Repeat-finish XP is capped (persisted counter): first finish pays full,
+    // the next five repeats pay a diminishing bonus, later ones currency only.
+    const paysBonus = previousBest !== null && this.progress.raceBonuses < 5;
+    if (paysBonus) this.progress.raceBonuses++;
     this.persist();
-    this.hooks.award(100, 50);
-    this.hooks.toast(
-      `Wind race complete in ${elapsed.toFixed(1)}s — best ${best.toFixed(1)}s. (+100 XP, +50 sunshards)`,
-    );
+    if (previousBest === null) {
+      this.hooks.award(100, 50);
+      this.hooks.toast(`Wind race complete in ${elapsed.toFixed(1)}s — best ${best.toFixed(1)}s. (+100 XP, +50 sunshards)`);
+    } else if (paysBonus && isRecord) {
+      this.hooks.award(50, 25);
+      this.hooks.toast(`New personal best — ${elapsed.toFixed(1)}s! (+50 XP, +25 sunshards)`);
+    } else if (paysBonus) {
+      this.hooks.award(10, 5);
+      this.hooks.toast(`Wind race complete in ${elapsed.toFixed(1)}s — best ${best.toFixed(1)}s. (+10 XP, +5 sunshards)`);
+    } else {
+      this.hooks.award(0, 5);
+      this.hooks.toast(`Wind race complete in ${elapsed.toFixed(1)}s — best ${best.toFixed(1)}s.`);
+    }
     this.raceState = 'idle';
     this.nextRing = 0;
     this.raceElapsed = 0;
