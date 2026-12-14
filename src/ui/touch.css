@@ -17,50 +17,102 @@
   position: absolute;
   left: calc(max(20px, env(safe-area-inset-left)) + var(--stick-shift));
   bottom: max(24px, env(safe-area-inset-bottom));
-  width: clamp(92px, 17vw, 128px);
+  width: clamp(98px, 18vw, 132px);
   aspect-ratio: 1;
   border-radius: 50%;
-  background: rgba(18, 42, 38, 0.48);
-  border: 1px solid rgba(240, 248, 220, 0.55);
-  box-shadow: inset 0 0 0 8px rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.22);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 243, 212, 0.14), rgba(10, 26, 22, 0.62) 68%);
+  border: 2px solid rgba(255, 214, 140, 0.75);
+  box-shadow: inset 0 0 0 7px rgba(255, 255, 255, 0.05), inset 0 0 28px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.35), 0 0 18px rgba(255, 201, 107, 0.18);
+  backdrop-filter: blur(6px);
   pointer-events: auto;
   transform: scale(var(--touch-scale));
   transform-origin: bottom left;
 }
-.touch-stick span {
+.touch-stick .stick-arrow {
   position: absolute;
-  width: 36%;
-  height: 36%;
-  left: 32%;
-  top: 32%;
+  color: rgba(255, 243, 212, 0.85);
+  font-size: 11px;
+  line-height: 1;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+.touch-stick .stick-up { top: 9px; left: 50%; transform: translateX(-50%); }
+.touch-stick .stick-down { bottom: 9px; left: 50%; transform: translateX(-50%); }
+.touch-stick .stick-left { left: 10px; top: 50%; transform: translateY(-50%); }
+.touch-stick .stick-right { right: 10px; top: 50%; transform: translateY(-50%); }
+.touch-knob {
+  position: absolute;
+  width: 38%;
+  height: 38%;
+  left: 31%;
+  top: 31%;
   border-radius: 50%;
-  background: rgba(240, 247, 225, 0.82);
-  box-shadow: 0 3px 14px rgba(20, 44, 53, 0.35);
+  background: radial-gradient(circle at 35% 30%, #ffffff, #e8e2cf 72%);
+  border: 2px solid rgba(255, 214, 140, 0.9);
+  box-shadow: 0 4px 16px rgba(10, 30, 24, 0.45), 0 0 14px rgba(255, 214, 140, 0.25);
   pointer-events: none;
 }
 .touch-actions {
   position: absolute;
-  right: calc(max(16px, env(safe-area-inset-right)) + var(--actions-shift));
-  bottom: max(20px, env(safe-area-inset-bottom));
-  display: grid;
-  grid-template-columns: repeat(2, max-content);
-  gap: 10px;
+  right: calc(max(14px, env(safe-area-inset-right)) + var(--actions-shift));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: 226px;
+  height: 206px;
+  pointer-events: none;
   transform: scale(var(--touch-scale));
   transform-origin: bottom right;
 }
-.touch-actions button {
-  min-width: 68px;
-  min-height: 48px;
-  padding: 10px 8px;
-  border-radius: 18px;
-  border: 1px solid rgba(238, 245, 220, 0.65);
-  background: rgba(22, 54, 56, 0.78);
-  color: #f6f9e7;
-  font: 600 12.5px system-ui, sans-serif;
+.touch-action-btn {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 214, 140, 0.8);
+  background: radial-gradient(circle at 35% 28%, rgba(255, 243, 212, 0.16), rgba(10, 26, 22, 0.72) 70%);
+  color: #fff7e4;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35), inset 0 -10px 22px rgba(0, 0, 0, 0.25), 0 8px 24px rgba(0, 0, 0, 0.35), 0 0 16px rgba(255, 201, 107, 0.16);
+  backdrop-filter: blur(6px);
+  font: 600 10px/1.15 system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  text-align: center;
   pointer-events: auto;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+  overflow: hidden;
 }
-.touch-actions button.pressed { background: rgba(101, 135, 117, 0.92); }
-.touch-actions button:focus-visible { outline: 3px solid #f5d687; outline-offset: 3px; }
+.touch-action-btn svg { width: 44%; height: 44%; max-width: 30px; max-height: 30px; }
+.touch-action-btn span { max-width: 86%; }
+.touch-btn-primary { width: 84px; height: 84px; right: 0; bottom: 0; z-index: 3; font-size: 11px; }
+.touch-btn-primary svg { max-width: 34px; max-height: 34px; }
+.touch-action-btn[data-action="ShiftLeft"] { width: 66px; height: 66px; right: 88px; bottom: 30px; z-index: 2; }
+.touch-action-btn[data-action="KeyF"] { width: 66px; height: 66px; right: 72px; bottom: 104px; z-index: 2; }
+.touch-action-btn[data-action="KeyE"] { width: 62px; height: 62px; right: 146px; bottom: 66px; z-index: 2; }
+.touch-action-btn[data-action="KeyQ"] { width: 52px; height: 52px; right: 154px; bottom: 138px; z-index: 1; font-size: 9px; }
+.touch-action-btn[data-action="KeyP"] { width: 52px; height: 52px; right: 198px; bottom: 104px; z-index: 1; font-size: 9px; }
+.touch-action-btn.pressed {
+  transform: scale(0.9);
+  background: radial-gradient(circle at 40% 32%, rgba(255, 224, 150, 0.42), rgba(80, 64, 28, 0.78) 72%);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.4), 0 0 26px rgba(255, 201, 107, 0.55);
+}
+.touch-action-btn:focus-visible { outline: 3px solid #f5d687; outline-offset: 3px; }
+.cooldown-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  background: conic-gradient(from 0deg, rgba(255, 217, 138, 0.5) 0deg, transparent 90deg);
+}
+.touch-action-btn.cooling .cooldown-sweep {
+  opacity: 1;
+  animation: cooldownSweep var(--cooldown-ms, 500ms) linear forwards;
+}
+@keyframes cooldownSweep {
+  from { transform: rotate(0deg); opacity: 1; }
+  to { transform: rotate(360deg); opacity: 0; }
+}
 .touch-controls.left-handed .touch-stick {
   left: auto;
   right: calc(max(20px, env(safe-area-inset-right)) + var(--stick-shift));
@@ -68,18 +120,33 @@
 }
 .touch-controls.left-handed .touch-actions {
   right: auto;
-  left: calc(max(16px, env(safe-area-inset-left)) + var(--actions-shift));
+  left: calc(max(14px, env(safe-area-inset-left)) + var(--actions-shift));
   transform-origin: bottom left;
 }
+.touch-controls.left-handed .touch-btn-primary { right: auto; left: 0; }
+.touch-controls.left-handed .touch-action-btn[data-action="ShiftLeft"] { right: auto; left: 88px; }
+.touch-controls.left-handed .touch-action-btn[data-action="KeyF"] { right: auto; left: 72px; }
+.touch-controls.left-handed .touch-action-btn[data-action="KeyE"] { right: auto; left: 146px; }
+.touch-controls.left-handed .touch-action-btn[data-action="KeyQ"] { right: auto; left: 154px; }
+.touch-controls.left-handed .touch-action-btn[data-action="KeyP"] { right: auto; left: 198px; }
 @media (orientation: landscape) and (max-height: 500px) {
-  .touch-stick { width: 92px; bottom: max(14px, env(safe-area-inset-bottom)); }
-  .touch-actions { bottom: max(12px, env(safe-area-inset-bottom)); gap: 8px; }
-  .touch-actions button { min-height: 44px; padding: 6px 8px; font-size: 12px; }
+  .touch-stick { width: 98px; bottom: max(14px, env(safe-area-inset-bottom)); }
+  .touch-actions { width: 204px; height: 186px; bottom: max(10px, env(safe-area-inset-bottom)); }
+  .touch-btn-primary { width: 76px; height: 76px; }
+  .touch-action-btn[data-action="ShiftLeft"] { width: 60px; height: 60px; right: 80px; bottom: 26px; }
+  .touch-action-btn[data-action="KeyF"] { width: 60px; height: 60px; right: 66px; bottom: 94px; }
+  .touch-action-btn[data-action="KeyE"] { width: 56px; height: 56px; right: 132px; bottom: 58px; }
+  .touch-action-btn[data-action="KeyQ"] { width: 48px; height: 48px; right: 140px; bottom: 124px; }
+  .touch-action-btn[data-action="KeyP"] { width: 48px; height: 48px; right: 178px; bottom: 94px; }
+  .touch-controls.left-handed .touch-action-btn[data-action="ShiftLeft"] { right: auto; left: 80px; }
+  .touch-controls.left-handed .touch-action-btn[data-action="KeyF"] { right: auto; left: 66px; }
+  .touch-controls.left-handed .touch-action-btn[data-action="KeyE"] { right: auto; left: 132px; }
+  .touch-controls.left-handed .touch-action-btn[data-action="KeyQ"] { right: auto; left: 140px; }
+  .touch-controls.left-handed .touch-action-btn[data-action="KeyP"] { right: auto; left: 178px; }
 }
 @media (orientation: portrait) {
   .touch-actions { transform: scale(calc(var(--touch-scale) * 0.88)); }
 }
 @media (max-height: 360px) {
-  .touch-stick { width: 82px; }
-  .touch-actions button { min-height: 44px; font-size: 12px; }
+  .touch-stick { width: 86px; }
 }

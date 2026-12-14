@@ -17,10 +17,26 @@
 
     <div id="hud" hidden></div>
     <div id="journey-hud">
-      <span class="eyebrow">VERDANT VALE</span>
-      <label for="cape-energy">Cape light</label>
-      <meter id="cape-energy" min="0" max="1" value="1">Cape energy</meter>
-      <small id="flight-label">Space to leap · hold to glide</small>
+      <div class="hud-portrait" aria-hidden="true">
+        <svg viewBox="0 0 64 64" role="img" aria-label="Traveller portrait">
+          <circle cx="32" cy="26" r="12" fill="#f2c79b"/>
+          <path d="M20 26 Q22 12 32 12 Q42 12 44 26 Q38 19 32 20 Q26 19 20 26 Z" fill="#f7ead2"/>
+          <path d="M32 14 Q38 6 46 8 Q40 14 36 20 Z" fill="#f7ead2"/>
+          <path d="M18 58 Q20 36 32 34 Q44 36 46 58 Q32 50 18 58 Z" fill="#e2543e"/>
+          <path d="M26 52 L32 40 L38 52 L32 48 Z" fill="#f76b4a"/>
+        </svg>
+        <span id="hud-level">Lv 1</span>
+      </div>
+      <div class="hud-main">
+        <span class="eyebrow">VERDANT VALE</span>
+        <div id="player-name">Wanderer</div>
+        <div class="hud-energy-row">
+          <label for="cape-energy">Cape light</label>
+          <meter id="cape-energy" min="0" max="1" value="1">Cape energy</meter>
+          <output id="cape-energy-value">100%</output>
+        </div>
+        <small id="flight-label">Space to leap · hold to glide</small>
+      </div>
     </div>
 
     <div id="hint">
@@ -28,7 +44,10 @@
       <strong>Space</strong> jump / glide / flap · <strong>F</strong> dash · <strong>Q</strong> rest · <strong>E</strong> interact · <strong>P</strong> photo · <strong>H</strong> diagnostics
     </div>
 
-    <button id="home-button" type="button" aria-label="Back to home screen">Home</button>
+    <button id="home-button" class="hud-icon-button home-button" type="button" aria-label="Back to home screen" title="Home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 L12 4 L20 11 M6 10 V20 H18 V10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="visually-hidden">Home</span>
+    </button>
 
     <div id="loader">
       <div class="loader-inner">

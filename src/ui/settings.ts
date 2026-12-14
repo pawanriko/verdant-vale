@@ -38,8 +38,10 @@ export class Settings {
     this.journey = journey;
     this.store = store;
     this.hooks = hooks;
-    this.button.className = 'settings-button';
-    this.button.textContent = 'Settings';
+    this.button.className = 'settings-button hud-icon-button';
+    this.button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="visually-hidden">Settings</span>`;
+    this.button.setAttribute('aria-label', 'Settings');
+    this.button.title = 'Settings';
     this.button.type = 'button';
     this.dialog.className = 'settings-panel';
     this.dialog.innerHTML = `
@@ -81,7 +83,7 @@ export class Settings {
         <label><input id="mute" type="checkbox"> Mute all sound</label>
         <label><input id="music" type="checkbox"> Soft music</label>
       </section>
-      <section><h3>Growth · Level <span id="levelValue"></span></h3>
+      <section id="growth"><h3>Growth · Level <span id="levelValue"></span></h3>
         <p id="growthSummary"></p>
         <div class="growth-row"><span>Swift Stride <output id="swiftRank"></output></span><button type="button" id="buySwift"></button></div>
         <div class="growth-row"><span>Great Wings <output id="wingsRank"></output></span><button type="button" id="buyWings"></button></div>

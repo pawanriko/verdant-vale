@@ -530,6 +530,23 @@ async function boot(): Promise<void> {
     onBuySecondWind: buySecondWind,
   });
 
+  // Premium top-right chrome: Bag (satchel: growth/talents/forge/vendor) + FPS badge.
+  const bagButton = document.createElement('button');
+  bagButton.type = 'button';
+  bagButton.className = 'hud-icon-button bag-button';
+  bagButton.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 11a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8M9.5 12.5h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="visually-hidden">Bag</span>`;
+  bagButton.setAttribute('aria-label', 'Bag');
+  bagButton.title = 'Bag — talents, forge and vendor';
+  bagButton.addEventListener('click', event => {
+    (event.currentTarget as HTMLElement).blur();
+    preferences.show('#growth');
+  });
+  document.body.append(bagButton);
+  const fpsBadge = document.createElement('div');
+  fpsBadge.id = 'hud-fps';
+  fpsBadge.textContent = '— FPS';
+  document.body.append(fpsBadge);
+
   // Android back button: close the topmost layer instead of exiting the app.
   // (No-op listener registration on plain web; guarded in case of failure.)
   void App.addListener('backButton', ({ canGoBack }) => {
@@ -667,8 +684,14 @@ async function boot(): Promise<void> {
   let stepDistance = 0;
   const lastStepPos = player.position.clone();
   let lastUiActive = performance.now();
-  window.addEventListener('pointerdown', () => { lastUiActive = performance.now(); });
-  window.addEventListener('keydown', () => { lastUiActive = performance.now(); });
+  window.addEventListener('pointerdown', () => {
+    lastUiActive = performance.now();
+    document.body.classList.remove('ui-idle');
+  });
+  window.addEventListener('keydown', () => {
+    lastUiActive = performance.now();
+    document.body.classList.remove('ui-idle');
+  });
   let lastCamYaw = camRig.yaw;
   let secondWindUsed = false;
   const nearestAnimal = (): GrazerState | null => {
@@ -830,7 +853,7 @@ async function boot(): Promise<void> {
         journey.objective += ` · Best race ${progress.raceBest.toFixed(1)}s`;
       }
     }
-    journeyHud.update(journey);
+    journeyHud.update(journey, player.capeEnergy, camRig.yaw);
     const activeLandmark = Math.min(journey.completed, journey.landmarks.length - 1);
     for (let i = 0; i < mapMarkers.length; i++) {
       mapMarkers[i].active = i === activeLandmark;
@@ -930,6 +953,9 @@ async function boot(): Promise<void> {
         `${(renderer.info.render.triangles / 1000).toFixed(0)}k tris | ` +
         `x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}` +
         `${player.isGrounded ? '' : ' | airborne'}`;
+      const frameReport = frameStats.report();
+      const frameMs = frameReport.p95Ms > 0 ? frameReport.p95Ms : 1000 / Math.max(fps, 1);
+      fpsBadge.textContent = `${fps} FPS · ${frameMs.toFixed(0)} ms`;
     }
 
     adaptiveTimer += renderDt;
