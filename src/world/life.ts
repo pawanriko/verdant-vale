@@ -10,7 +10,7 @@ const LIFE = { flowers: 192, birds: 9, pollen: 160, pollenRadius: 23, animals: 6
 
 export interface GrazerState {
   mesh: THREE.Group; legs: THREE.Mesh[]; x: number; z: number; heading: number; speed: number;
-  phase: number; homeX: number; homeZ: number;
+  phase: number; stridePhase: number; gaitAmp: number; homeX: number; homeZ: number;
 }
 
 export class WorldLife {
@@ -236,9 +236,10 @@ export class WorldLife {
       }
       mesh.position.set(x, this.terrain.heightAt(x, z), z);
       this.group.add(mesh);
+      const phase = random() * 10;
       this.animals.push({
         mesh, legs, x, z, heading: random() * Math.PI * 2, speed: 0,
-        phase: random() * 10, homeX: x, homeZ: z,
+        phase, stridePhase: phase * 4, gaitAmp: 0, homeX: x, homeZ: z,
       });
     }
   }
@@ -261,8 +262,9 @@ export class WorldLife {
       const isRidden = animal === this.ridden;
       const awake = Math.sin(time * 0.23 + animal.phase * 3.1) > 0.05;
       if (isRidden) {
-        // Riding: gait speed/strides come from the rider, no wandering drift.
-        animal.speed = this.riddenSpeed;
+        // Riding: gait speed follows the rider, eased so mount/speed changes
+        // never snap (no wandering drift while ridden).
+        animal.speed += (this.riddenSpeed - animal.speed) * Math.min(1, dt * 3);
       } else {
         const targetSpeed = awake ? 0.55 : 0;
         animal.speed += (targetSpeed - animal.speed) * Math.min(1, dt * 2);
@@ -289,17 +291,21 @@ export class WorldLife {
         animal.z += Math.sin(animal.heading) * animal.speed * moveScale * dt;
       }
       const moving = animal.speed > 0.08;
-      const bob = moving ? Math.abs(Math.sin(time * 5 + animal.phase * 4)) * 0.045 : 0;
+      const gaitTarget = moving ? Math.min(1, animal.speed / 0.55) : 0;
+      animal.gaitAmp += (gaitTarget - animal.gaitAmp) * Math.min(1, dt * 4);
+      const gait = animal.gaitAmp;
+      const bob = moving ? Math.abs(Math.sin(time * 5 + animal.phase * 4)) * 0.045 * gait : 0;
       animal.mesh.position.set(animal.x, this.terrain.heightAt(animal.x, animal.z) + 0.02 + bob, animal.z);
       animal.mesh.rotation.y = -animal.heading;
       animal.mesh.rotation.z = moving
         ? Math.sin(time * 5 + animal.phase * 4) * 0.025
         : Math.sin(time * 0.7 + animal.phase) * 0.055;
-      // Diagonal gait: legs 0+3 swing together, 1+2 opposite. Stride rate
-      // scales with actual speed (ridden grazers gallop faster than walkers).
-      const gait = moving ? Math.min(1, animal.speed / 0.55) : 0;
+      // Diagonal gait: legs 0+3 swing together, 1+2 opposite. Stride phase
+      // is INTEGRATED over dt (never time*frequency), so mounting or speed
+      // changes alter the rate smoothly without snapping leg poses.
       const strideFreq = isRidden ? 4.5 + animal.speed * 1.15 : 7;
-      const stride = time * strideFreq + animal.phase * 4;
+      animal.stridePhase += dt * strideFreq;
+      const stride = animal.stridePhase;
       for (let i = 0; i < animal.legs.length; i++) {
         const offset = i === 0 || i === 3 ? 0 : Math.PI;
         animal.legs[i].rotation.z = Math.sin(stride + offset) * 0.5 * gait;
