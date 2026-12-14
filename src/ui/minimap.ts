@@ -33,7 +33,6 @@ const NO_MARKERS: readonly MapMarker[] = [];
  */
 export class Minimap {
   readonly canvas: HTMLCanvasElement = document.createElement('canvas');
-  readonly button: HTMLButtonElement = document.createElement('button');
 
   onWaypoint?: (x: number, z: number) => void;
   onFastTravel?: (marker: MapMarker) => void;
@@ -62,10 +61,6 @@ export class Minimap {
 
   private readonly onCanvasClick = (): void => {
     this.setOpen(true);
-  };
-  private readonly onButtonClick = (event: MouseEvent): void => {
-    (event.currentTarget as HTMLElement).blur();
-    this.toggle();
   };
   private readonly onCloseClick = (): void => {
     this.setOpen(false);
@@ -132,16 +127,6 @@ export class Minimap {
     this.canvas.style.cursor = 'pointer';
     this.canvas.style.pointerEvents = 'auto';
     this.miniCtx = this.canvas.getContext('2d')!;
-
-    // --- Map button --------------------------------------------------------
-    this.button.id = 'minimap-button';
-    this.button.className = 'minimap-button';
-    this.button.type = 'button';
-    this.button.textContent = 'Map';
-    this.button.title = 'Open map';
-    this.button.setAttribute('aria-haspopup', 'dialog');
-    this.button.setAttribute('aria-controls', 'full-map');
-    this.button.setAttribute('aria-expanded', 'false');
 
     // --- Full-map overlay (720 internal canvas) ----------------------------
     this.fullCanvas.width = this.fullCanvas.height = FULL_SIZE;
@@ -232,11 +217,10 @@ export class Minimap {
     this.miniCtx.drawImage(this.background, 0, 0);
     this.fullCtx.drawImage(this.fullBackground, 0, 0);
 
-    document.body.append(this.canvas, this.button, this.overlay);
+    document.body.append(this.canvas, this.overlay);
 
     this.canvas.addEventListener('click', this.onCanvasClick);
     this.fullCanvas.addEventListener('click', this.onFullCanvasClick);
-    this.button.addEventListener('click', this.onButtonClick);
     this.closeButton.addEventListener('click', this.onCloseClick);
     this.clearButton.addEventListener('click', this.onClearClick);
     this.overlay.addEventListener('click', this.onOverlayClick);
@@ -248,7 +232,7 @@ export class Minimap {
     this.openFull = open;
     this.overlay.hidden = !open;
     this.overlay.style.display = open ? 'grid' : 'none';
-    this.button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    this.canvas.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
       // Free the cursor so Close/Esc are reachable; mirrors Settings.
       document.exitPointerLock?.();
@@ -268,9 +252,6 @@ export class Minimap {
     if (Number.isFinite(dt) && dt > 0) this.elapsed += dt;
 
     this.canvas.hidden = !visible;
-    // The Map button stays reachable even when the live minimap is hidden,
-    // so the full map is never more than one tap away.
-    this.button.hidden = false;
 
     const needMini = visible;
     const needFull = this.openFull;
@@ -297,13 +278,11 @@ export class Minimap {
     this.openFull = false;
     this.canvas.removeEventListener('click', this.onCanvasClick);
     this.fullCanvas.removeEventListener('click', this.onFullCanvasClick);
-    this.button.removeEventListener('click', this.onButtonClick);
     this.closeButton.removeEventListener('click', this.onCloseClick);
     this.clearButton.removeEventListener('click', this.onClearClick);
     this.overlay.removeEventListener('click', this.onOverlayClick);
     window.removeEventListener('keydown', this.onKeyDown);
     this.overlay.remove();
-    this.button.remove();
     this.canvas.remove();
   }
 

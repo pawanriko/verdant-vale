@@ -80,6 +80,11 @@ export class Input {
     this.touchControls?.applyLayout(layout);
   }
 
+  /** Real gameplay cooldowns (0..1) driving touch-button sweeps + blocking. */
+  setButtonCooldown(code: string, fraction: number): void {
+    this.touchControls?.setCooldown(code, fraction);
+  }
+
   reset(): void {
     this.keys.clear();
     this.touchKeys.clear();

@@ -18,6 +18,8 @@ export interface TouchControlsHandle {
   root: HTMLElement;
   reset(): void;
   applyLayout(layout: TouchLayout): void;
+  /** Real cooldown fraction 0..1 for an action code; >0.02 blocks presses. */
+  setCooldown(code: string, fraction: number): void;
 }
 
 const ICONS: Record<string, string> = {
@@ -29,13 +31,13 @@ const ICONS: Record<string, string> = {
   KeyP: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7" width="17" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M8.5 7 10 4.5h4L15.5 7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>',
 };
 
-const ACTIONS: Array<{ label: string; code: string; iconCode: string; cls: string; cooldownMs: number }> = [
-  { label: 'Jump / Flight', code: 'Space', iconCode: 'Space', cls: 'touch-btn-primary', cooldownMs: 450 },
-  { label: 'Run', code: 'ShiftLeft', iconCode: 'ShiftLeft', cls: 'touch-btn-medium', cooldownMs: 0 },
-  { label: 'Dash', code: 'KeyF', iconCode: 'KeyF', cls: 'touch-btn-medium', cooldownMs: 800 },
-  { label: 'Interact', code: 'KeyE', iconCode: 'KeyE', cls: 'touch-btn-medium', cooldownMs: 250 },
-  { label: 'Rest', code: 'KeyQ', iconCode: 'KeyQ', cls: 'touch-btn-small', cooldownMs: 0 },
-  { label: 'Photo', code: 'KeyP', iconCode: 'KeyP', cls: 'touch-btn-small', cooldownMs: 300 },
+const ACTIONS: Array<{ label: string; code: string; iconCode: string; cls: string }> = [
+  { label: 'Jump / Flight', code: 'Space', iconCode: 'Space', cls: 'touch-btn-primary' },
+  { label: 'Run', code: 'ShiftLeft', iconCode: 'ShiftLeft', cls: 'touch-btn-medium' },
+  { label: 'Dash', code: 'KeyF', iconCode: 'KeyF', cls: 'touch-btn-medium' },
+  { label: 'Interact', code: 'KeyE', iconCode: 'KeyE', cls: 'touch-btn-medium' },
+  { label: 'Rest', code: 'KeyQ', iconCode: 'KeyQ', cls: 'touch-btn-small' },
+  { label: 'Photo', code: 'KeyP', iconCode: 'KeyP', cls: 'touch-btn-small' },
 ];
 
 /** Independent pointer ownership permits move + look + flight simultaneously. */
@@ -61,7 +63,8 @@ export function createTouchControls(canvas: HTMLElement, intents: TouchIntents):
   root.append(actions);
   document.body.append(root);
   const resets: Array<() => void> = [];
-  const cooldownTimers = new Map<HTMLButtonElement, number>();
+  const cooldowns = new Map<string, number>();
+  const cooldownEls = new Map<string, HTMLButtonElement>();
 
   function track(element: HTMLElement, start: (e: PointerEvent) => void,
     move: (e: PointerEvent) => void, end: () => void, guardIdle = false): void {
@@ -132,29 +135,20 @@ export function createTouchControls(canvas: HTMLElement, intents: TouchIntents):
     button.innerHTML = `${ICONS[action.iconCode] ?? ''}<span>${action.label}</span><i class="cooldown-sweep" aria-hidden="true"></i>`;
     button.setAttribute('aria-label', action.label);
     actions.append(button);
-    const startCooldown = () => {
-      if (action.cooldownMs <= 0) return;
-      const timer = cooldownTimers.get(button);
-      if (timer) window.clearTimeout(timer);
-      button.classList.remove('cooling');
-      // Restart the CSS sweep from zero on each release.
-      void button.offsetWidth;
-      button.classList.add('cooling');
-      button.style.setProperty('--cooldown-ms', `${action.cooldownMs}ms`);
-      cooldownTimers.set(button, window.setTimeout(() => button.classList.remove('cooling'), action.cooldownMs));
-    };
+    cooldownEls.set(action.code, button);
+    const blocked = () => (cooldowns.get(action.code) ?? 0) > 0.02;
     track(button, () => {
+      if (blocked()) return;
       button.classList.add('pressed');
       intents.action(action.code, true);
     }, () => {}, () => {
       button.classList.remove('pressed');
       button.blur();
       intents.action(action.code, false);
-      startCooldown();
     }, true);
     // Keyboard/assistive activation produces a click without a pointer gesture.
     button.addEventListener('click', (e) => {
-      if (e.detail === 0) { intents.action(action.code, true); intents.action(action.code, false); startCooldown(); }
+      if (e.detail === 0 && !blocked()) { intents.action(action.code, true); intents.action(action.code, false); }
     });
   }
   const applyLayout = (layout: TouchLayout) => {
@@ -168,10 +162,25 @@ export function createTouchControls(canvas: HTMLElement, intents: TouchIntents):
     root,
     reset: () => {
       resets.forEach((reset) => reset());
-      cooldownTimers.forEach(timer => window.clearTimeout(timer));
-      cooldownTimers.clear();
-      root.querySelectorAll('.cooling').forEach(el => el.classList.remove('cooling'));
+      cooldowns.clear();
+      cooldownEls.forEach(el => {
+        el.style.removeProperty('--cd');
+        el.classList.remove('on-cooldown');
+        el.removeAttribute('aria-disabled');
+      });
     },
     applyLayout,
+    setCooldown: (code, fraction) => {
+      const frac = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
+      const prev = cooldowns.get(code) ?? 0;
+      if (Math.abs(frac - prev) < 0.01 && (frac > 0.02) === (prev > 0.02)) return;
+      cooldowns.set(code, frac);
+      const el = cooldownEls.get(code);
+      if (!el) return;
+      el.style.setProperty('--cd', frac.toFixed(3));
+      el.classList.toggle('on-cooldown', frac > 0.02);
+      if (frac > 0.02) el.setAttribute('aria-disabled', 'true');
+      else el.removeAttribute('aria-disabled');
+    },
   };
 }

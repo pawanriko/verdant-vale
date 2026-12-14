@@ -47,6 +47,16 @@ export class Player {
   private dashDirZ = -1;
 
   get capeEnergy(): number { return this.energy; }
+  /** 0 = dash ready, 1 = fully cooling (HUD sweep + touch input blocking). */
+  get dashCooldownFraction(): number {
+    if (this.dashCooldown <= 0 && (this.grounded || this.dashAirUsed < this.airDashCharges)) return 0;
+    return this.dashCooldown > 0 ? clamp(this.dashCooldown / 1.0, 0, 1) : 1;
+  }
+  /** 0 = flap available, 1 = no cape light for a flap (HUD sweep). */
+  get flapCooldownFraction(): number {
+    if (this.grounded || this.energy >= this.tuning.flapCost) return 0;
+    return clamp((this.tuning.flapCost - this.energy) / this.tuning.flapCost, 0, 1);
+  }
   get flightMode(): FlightMode { return this.mode; }
   /** Normalized energy units; negative/non-finite requests cannot drain or corrupt it. */
   rechargeCape(amount: number): void {

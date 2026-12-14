@@ -103,16 +103,12 @@
   border-radius: 50%;
   pointer-events: none;
   opacity: 0;
-  background: conic-gradient(from 0deg, rgba(255, 217, 138, 0.5) 0deg, transparent 90deg);
+  /* Real cooldown fraction (--cd 0..1 set from gameplay state each frame). */
+  background: conic-gradient(from -90deg, rgba(255, 217, 138, 0.5) calc(var(--cd, 0) * 360deg), transparent 0deg);
+  transition: opacity 0.15s ease;
 }
-.touch-action-btn.cooling .cooldown-sweep {
-  opacity: 1;
-  animation: cooldownSweep var(--cooldown-ms, 500ms) linear forwards;
-}
-@keyframes cooldownSweep {
-  from { transform: rotate(0deg); opacity: 1; }
-  to { transform: rotate(360deg); opacity: 0; }
-}
+.touch-action-btn.on-cooldown .cooldown-sweep { opacity: 1; }
+.touch-action-btn.on-cooldown { color: #e6d3a3; filter: brightness(0.82); }
 .touch-controls.left-handed .touch-stick {
   left: auto;
   right: calc(max(20px, env(safe-area-inset-right)) + var(--stick-shift));

@@ -361,15 +361,19 @@ body.photo-mode .home-button { display: none !important; }
 }
 .settings-panel {
   margin: auto; width: min(760px, 95vw); max-height: 94dvh; overflow: auto;
-  padding: 22px; border: 1px solid #9cab7d; border-radius: 10px;
-  background: #172e25; color: #f4ebd3; box-shadow: 0 20px 80px #0008;
+  padding: 22px; border-radius: 18px;
+  border: 1px solid rgba(255, 214, 140, 0.55);
+  background: linear-gradient(180deg, rgba(38, 66, 54, 0.88), rgba(14, 30, 24, 0.93));
+  backdrop-filter: blur(14px);
+  color: #f7efda;
+  box-shadow: 0 20px 80px rgba(0, 0, 0, 0.55), 0 0 24px rgba(255, 201, 107, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
 }
-.settings-panel::backdrop { background: rgba(8, 20, 16, 0.62); }
+.settings-panel::backdrop { background: rgba(6, 14, 10, 0.62); backdrop-filter: blur(3px); }
 .settings-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
 .settings-head h2 { font-weight: 500; margin: 0; }
 .settings-head small { color: #aebfa4; font-size: 12px; }
 .settings-panel section { border-top: 1px solid rgba(230, 225, 190, 0.14); padding: 10px 0 4px; }
-.settings-panel h3 { margin: 8px 0 4px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #cfe0ae; }
+.settings-panel h3 { margin: 8px 0 4px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #ffd98a; }
 .settings-panel label {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   min-height: 48px; margin: 4px 0; font-size: 14px;
@@ -386,7 +390,8 @@ body.photo-mode .home-button { display: none !important; }
 .settings-panel input[type="color"] { width: 72px; height: 48px; background: transparent; border: 1px solid #a0b58d; }
 .settings-panel input[type="checkbox"] { width: 22px; height: 22px; accent-color: #ffd98a; }
 .settings-panel select, .settings-panel button {
-  background: #365646; color: #fff4d4; border: 1px solid #a0b58d; border-radius: 5px; padding: 10px 12px;
+  background: rgba(20, 42, 34, 0.78); color: #fff4d4; border: 1px solid rgba(255, 214, 140, 0.45); border-radius: 10px; padding: 10px 12px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
 }
 .settings-panel button { min-height: 48px; touch-action: manipulation; }
 .settings-panel p, .settings-panel small { display: block; font-size: 12px; line-height: 1.6; color: #becab4; }
@@ -402,17 +407,6 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   border: 2px solid rgba(255, 214, 140, 0.85); border-radius: 50%;
   box-shadow: 0 10px 30px rgba(4, 12, 8, 0.4), 0 0 20px rgba(255, 201, 107, 0.18), inset 0 0 22px rgba(0, 0, 0, 0.35);
   opacity: .95; pointer-events: auto; touch-action: manipulation; background: #24392c;
-}
-.minimap-button {
-  position: fixed;
-  left: max(16px, env(safe-area-inset-left));
-  top: calc(max(16px, env(safe-area-inset-top)) + 240px);
-  width: 128px; min-height: 48px; color: #fff3d4;
-  background: radial-gradient(circle at 35% 28%, rgba(255, 243, 212, 0.16), rgba(10, 26, 22, 0.78) 74%);
-  border: 1.5px solid rgba(255, 214, 140, 0.75); border-radius: 999px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), 0 0 16px rgba(255, 201, 107, 0.16);
-  backdrop-filter: blur(6px);
-  cursor: pointer; touch-action: manipulation; z-index: 33;
 }
 .full-map-close, .full-map-clear { min-height: 48px; min-width: 88px; }
 .full-map-canvas { max-width: 100%; height: auto; width: min(720px, 92vw, calc(100dvh - 92px)) !important; }
@@ -458,7 +452,6 @@ body.photo-mode #player-name,
 body.photo-mode #journey-message,
 body.photo-mode .settings-button,
 body.photo-mode #minimap,
-body.photo-mode .minimap-button,
 body.photo-mode .touch-controls,
 body.photo-mode #hud,
 body.photo-mode #hint,
@@ -476,7 +469,6 @@ body.at-home #journey-message,
 body.at-home .settings-button,
 body.at-home .home-button,
 body.at-home #minimap,
-body.at-home .minimap-button,
 body.at-home .touch-controls,
 body.at-home #hud,
 body.at-home #hint,
@@ -487,7 +479,7 @@ body.at-home .photo-button,
 body.at-home .lil-gui.root { display: none !important; }
 body.touch-mode .photo-button { display: none; }
 body:has(#full-map:not([hidden])) .touch-controls { display: none !important; }
-#journey-hud, #area-name, #objective, #light-count, .settings-button, .home-button, .bag-button, #hud-compass, #hud-fps, #minimap, .minimap-button { transition: opacity .6s ease; }
+#journey-hud, #area-name, #objective, #light-count, .settings-button, .home-button, .bag-button, #hud-compass, #hud-fps, #minimap { transition: opacity .6s ease; }
 body.ui-idle #journey-hud,
 body.ui-idle #area-name,
 body.ui-idle #objective,
@@ -497,15 +489,13 @@ body.ui-idle .home-button,
 body.ui-idle .bag-button,
 body.ui-idle #hud-compass,
 body.ui-idle #hud-fps,
-body.ui-idle #minimap,
-body.ui-idle .minimap-button { opacity: .16; }
+body.ui-idle #minimap { opacity: .16; }
 body.ui-idle .touch-controls { opacity: .38; }
 /* Near-invisible chrome must not swallow taps meant for the world/camera. */
 body.ui-idle .settings-button,
 body.ui-idle .home-button,
 body.ui-idle .bag-button,
-body.ui-idle #minimap,
-body.ui-idle .minimap-button { pointer-events: none !important; }
+body.ui-idle #minimap { pointer-events: none !important; }
 @media (min-width: 700px) {
   .settings-panel { padding: 28px; scrollbar-gutter: stable; display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
   .settings-head, .settings-panel #resume { grid-column: 1 / -1; }
@@ -530,7 +520,6 @@ body.ui-idle .minimap-button { pointer-events: none !important; }
   #area-name { top: calc(max(14px, env(safe-area-inset-top)) + 144px); font-size: 11px; width: auto; max-width: 92vw; text-align: center; }
   #objective { top: calc(max(14px, env(safe-area-inset-top)) + 172px); max-width: 92vw; width: max-content; font-size: 11px; }
   #minimap { left: max(12px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 208px); width: 80px; height: 80px; }
-  .minimap-button { left: max(12px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 296px); width: 80px; min-height: 44px; }
   #journey-message { top: 24%; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
@@ -549,6 +538,5 @@ body.ui-idle .minimap-button { pointer-events: none !important; }
   .bag-button { top: max(10px, env(safe-area-inset-top)); right: calc(max(14px, env(safe-area-inset-right)) + 54px); }
   .home-button { top: max(10px, env(safe-area-inset-top)); right: calc(max(14px, env(safe-area-inset-right)) + 108px); }
   #minimap { left: max(14px, env(safe-area-inset-left)); top: calc(max(10px, env(safe-area-inset-top)) + 92px); width: 88px; height: 88px; }
-  .minimap-button { left: max(14px, env(safe-area-inset-left)); top: calc(max(10px, env(safe-area-inset-top)) + 188px); width: 88px; min-height: 40px; }
   #journey-message { top: 27%; font-size: 13px; }
 }

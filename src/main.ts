@@ -1034,6 +1034,8 @@ async function boot(): Promise<void> {
     splash.update(renderDt);
     bursts.update(t);
     energy.value = player.capeEnergy;
+    input.setButtonCooldown('KeyF', player.dashCooldownFraction);
+    input.setButtonCooldown('Space', player.flapCooldownFraction);
     const touchMode = document.body.classList.contains('touch-mode');
     flightLabel.textContent = input.resting ? 'Resting' : player.flightMode === 'ground'
       ? touchMode ? 'Tap Jump / Flight · hold to glide' : 'Space to leap · hold to glide' : player.flightMode === 'fly'

@@ -1,4 +1,5 @@
 import type { Journey } from '../tasks/journey.ts';
+import { CAPES } from '../core/save.ts';
 
 const COMPASS_PX_PER_DEG = 2.4;
 const COMPASS_SEGMENT = 360 * COMPASS_PX_PER_DEG;
@@ -25,6 +26,8 @@ export class JourneyHud {
   private readonly energyValue: HTMLElement;
   private readonly compassTrack: HTMLElement;
   private lastObjective = '';
+  private readonly portraitParts: Record<string, SVGElement | null>;
+  private portraitKey = '';
 
   constructor() {
     const card = document.querySelector<HTMLElement>('#journey-hud')!;
@@ -55,10 +58,44 @@ export class JourneyHud {
     compass.append(marker);
     document.body.append(compass);
     this.compassTrack = track;
+    const q = (id: string) => document.querySelector<SVGElement>(`#${id}`);
+    this.portraitParts = {
+      hood: q('hud-hood'), tip: q('hud-tip'), beard: q('hud-beard'), scarf: q('hud-scarf'),
+      cape: q('hud-cape'), chest: q('hud-chest'), crown: q('hud-crown'), staff: q('hud-staff'), lantern: q('hud-lantern'),
+    };
+  }
+
+  /** Portrait mirrors the chosen character, outfit/hair colours, cape and accessory. */
+  private syncPortrait(journey: Journey): void {
+    const progress = journey.save.progress;
+    const profile = journey.profile;
+    const key = `${profile.character}|${profile.outfit}|${profile.hair}|${profile.accessory}|${progress.cape}`;
+    if (key === this.portraitKey) return;
+    this.portraitKey = key;
+    const parts = this.portraitParts;
+    const capeColor = CAPES[progress.cape];
+    const hoodD = profile.character === 'starling'
+      ? 'M22 28 Q25 7 34 5 Q40 13 42 28 Q32 20 22 28 Z'
+      : profile.character === 'stonekeeper'
+        ? 'M16 28 Q18 12 32 11 Q46 12 48 28 Q38 20 32 21 Q26 20 16 28 Z'
+        : 'M20 26 Q22 12 32 12 Q42 12 44 26 Q38 19 32 20 Q26 19 20 26 Z';
+    parts.hood?.setAttribute('d', hoodD);
+    parts.hood?.setAttribute('fill', capeColor);
+    parts.tip?.setAttribute('fill', capeColor);
+    parts.tip?.style.setProperty('display', profile.character === 'starling' ? 'none' : '');
+    parts.cape?.setAttribute('fill', capeColor);
+    parts.chest?.setAttribute('fill', profile.outfit);
+    parts.beard?.style.setProperty('display', profile.character === 'stonekeeper' ? '' : 'none');
+    parts.beard?.setAttribute('fill', profile.hair);
+    parts.scarf?.style.setProperty('display', profile.accessory === 'scarf' ? '' : 'none');
+    parts.crown?.style.setProperty('display', profile.accessory === 'leaf-crown' ? '' : 'none');
+    parts.staff?.style.setProperty('display', profile.accessory === 'staff' ? '' : 'none');
+    parts.lantern?.style.setProperty('display', profile.accessory === 'lantern' ? '' : 'none');
   }
 
   update(journey: Journey, capeEnergy = 1, yaw = 0): void {
     this.playerName.textContent = journey.profile.name;
+    this.syncPortrait(journey);
     const progress = journey.save.progress;
     const level = Math.floor(progress.xp / 300) + 1;
     this.level.textContent = `Lv ${level}`;

@@ -23,10 +23,25 @@
       <div class="hud-portrait" aria-hidden="true">
         <svg viewBox="0 0 64 64" role="img" aria-label="Traveller portrait">
           <circle cx="32" cy="26" r="12" fill="#f2c79b"/>
-          <path d="M20 26 Q22 12 32 12 Q42 12 44 26 Q38 19 32 20 Q26 19 20 26 Z" fill="#f7ead2"/>
-          <path d="M32 14 Q38 6 46 8 Q40 14 36 20 Z" fill="#f7ead2"/>
-          <path d="M18 58 Q20 36 32 34 Q44 36 46 58 Q32 50 18 58 Z" fill="#e2543e"/>
-          <path d="M26 52 L32 40 L38 52 L32 48 Z" fill="#f76b4a"/>
+          <path id="hud-beard" d="M24 30 Q26 44 32 46 Q38 44 40 30 Q34 36 32 35 Q30 36 24 30 Z" fill="#a39d92" style="display:none"/>
+          <path id="hud-hood" d="M20 26 Q22 12 32 12 Q42 12 44 26 Q38 19 32 20 Q26 19 20 26 Z" fill="#779e80"/>
+          <path id="hud-tip" d="M32 14 Q38 6 46 8 Q40 14 36 20 Z" fill="#779e80"/>
+          <path id="hud-scarf" d="M24 34 Q32 40 40 34 L38 40 Q32 44 26 40 Z" fill="#ffd98a" style="display:none"/>
+          <path id="hud-cape" d="M18 58 Q20 36 32 34 Q44 36 46 58 Q32 50 18 58 Z" fill="#779e80"/>
+          <path id="hud-chest" d="M26 52 L32 40 L38 52 L32 48 Z" fill="#f76b4a"/>
+          <g id="hud-crown" style="display:none" fill="#8fd35a">
+            <ellipse cx="24" cy="12" rx="6" ry="3.2" transform="rotate(-24 24 12)"/>
+            <ellipse cx="33" cy="9" rx="6.5" ry="3.4" transform="rotate(6 33 9)"/>
+            <ellipse cx="41" cy="13" rx="5.5" ry="3" transform="rotate(28 41 13)"/>
+          </g>
+          <g id="hud-staff" style="display:none" stroke="#8a5a34" stroke-width="2.4" stroke-linecap="round">
+            <path d="M48 44 L54 16"/>
+            <circle cx="54" cy="14" r="3" fill="#ffd98a" stroke="none"/>
+          </g>
+          <g id="hud-lantern" style="display:none">
+            <rect x="45" y="34" width="6" height="8" rx="1.5" fill="#ffd98a"/>
+            <path d="M46 34 Q48 30 50 34" fill="none" stroke="#8a5a34" stroke-width="1.6"/>
+          </g>
         </svg>
         <span id="hud-level">Lv 1</span>
       </div>
