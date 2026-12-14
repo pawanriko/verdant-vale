@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Noise2D, clamp, lerp, smoothstep } from '../core/noise.ts';
 import { riverCenterX, riverSurfaceY } from './river-path.ts';
+import { makeGroundDetailTexture } from './textures.ts';
 
 export interface TerrainOptions {
   /** World extent in metres (square). */
@@ -68,6 +69,7 @@ export class Terrain {
     const sourcePosition = source.geometry.getAttribute('position');
     const sourceNormal = source.geometry.getAttribute('normal');
     const sourceColor = source.geometry.getAttribute('color');
+    const sourceUv = source.geometry.getAttribute('uv');
     for (let z0 = 0; z0 < this.resolution; z0 += cells) {
       for (let x0 = 0; x0 < this.resolution; x0 += cells) {
         const x1 = Math.min(x0 + cells, this.resolution);
@@ -77,12 +79,13 @@ export class Terrain {
           for (let x = x0; x < x1; x += stride) xs.push(x);
           for (let z = z0; z < z1; z += stride) zs.push(z);
           xs.push(x1); zs.push(z1);
-          const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [];
+          const positions: number[] = [], normals: number[] = [], colors: number[] = [], uvs: number[] = [], indices: number[] = [];
           for (const z of zs) for (const x of xs) {
             const v = z * n + x;
             positions.push(sourcePosition.getX(v), sourcePosition.getY(v), sourcePosition.getZ(v));
             normals.push(sourceNormal.getX(v), sourceNormal.getY(v), sourceNormal.getZ(v));
             colors.push(sourceColor.getX(v), sourceColor.getY(v), sourceColor.getZ(v));
+            uvs.push(sourceUv.getX(v), sourceUv.getY(v));
           }
           const width = xs.length;
           for (let z = 0; z < zs.length - 1; z++) for (let x = 0; x < width - 1; x++) {
@@ -107,6 +110,7 @@ export class Terrain {
             positions.push(positions[v * 3], positions[v * 3 + 1] - depth, positions[v * 3 + 2]);
             normals.push(...normals.slice(v * 3, v * 3 + 3));
             colors.push(...colors.slice(v * 3, v * 3 + 3));
+            uvs.push(uvs[v * 2], uvs[v * 2 + 1]);
           });
           perimeter.forEach((v, i) => {
             const j = (i + 1) % perimeter.length;
@@ -116,6 +120,7 @@ export class Terrain {
           geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
           geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
           geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+          geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
           geometry.setIndex(indices);
           geometry.computeBoundingSphere();
           return geometry;
@@ -260,8 +265,16 @@ export class Terrain {
       }
     }
 
+    // Planar world UVs: one detail tile every 12 m, independent of the grid.
+    const uvs = new Float32Array(n * n * 2);
+    for (let i = 0; i < n * n; i++) {
+      uvs[i * 2] = (positions[i * 3] + half) / 12;
+      uvs[i * 2 + 1] = (positions[i * 3 + 2] + half) / 12;
+    }
+
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     geometry.computeVertexNormals();
 
@@ -269,8 +282,12 @@ export class Terrain {
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.computeBoundingSphere();
 
+    const detail = makeGroundDetailTexture();
     const material = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      map: detail,
+      bumpMap: detail,
+      bumpScale: 0.5,
       roughness: 0.96,
       metalness: 0,
     });

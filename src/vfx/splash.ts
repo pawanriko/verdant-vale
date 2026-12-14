@@ -14,6 +14,10 @@ export class SplashSystem {
   private readonly maxLife: Float32Array;
   private cursor = 0;
   private readonly geometry: THREE.BufferGeometry;
+  private readonly lightUniform: { value: THREE.Color };
+  /** Expanding-flat-ring pool: visible ripples where feet/hooves break the surface. */
+  private readonly ripples: Array<{ mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; life: number; maxLife: number }> = [];
+  private rippleCursor = 0;
 
   constructor(count = 260) {
     this.count = count;
@@ -36,6 +40,7 @@ export class SplashSystem {
       blending: THREE.NormalBlending,
       uniforms: {
         uSize: { value: 26 },
+        uLightColor: { value: new THREE.Color(1, 1, 1) },
       },
       vertexShader: /* glsl */ `
         attribute float aAlpha;
@@ -49,13 +54,14 @@ export class SplashSystem {
         }
       `,
       fragmentShader: /* glsl */ `
+        uniform vec3 uLightColor;
         varying float vAlpha;
         void main() {
           vec2 d = gl_PointCoord - vec2(0.5);
           float r = length(d);
           if (r > 0.5) discard;
           float edge = smoothstep(0.5, 0.15, r);
-          gl_FragColor = vec4(vec3(0.86, 0.94, 0.98), edge * vAlpha * 0.85);
+          gl_FragColor = vec4(vec3(0.86, 0.94, 0.98) * uLightColor, edge * vAlpha * 0.85);
 
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -63,13 +69,54 @@ export class SplashSystem {
       `,
     });
 
+    this.lightUniform = material.uniforms.uLightColor as { value: THREE.Color };
+
     this.points = new THREE.Points(geometry, material);
     this.points.frustumCulled = false;
     this.points.renderOrder = 3;
     this.points.name = 'splash';
+
+    const ringGeo = new THREE.RingGeometry(0.42, 0.5, 28);
+    for (let i = 0; i < 20; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#dff3fb', transparent: true, opacity: 0,
+        depthWrite: false, side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(ringGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.renderOrder = 3;
+      mesh.visible = false;
+      this.points.parent?.add(mesh);
+      this.ripples.push({ mesh, life: 0, maxLife: 1 });
+    }
+  }
+
+  /** Groups are added by the caller via `points`; ripples ride along. */
+  attachTo(parent: THREE.Object3D): void {
+    parent.add(this.points);
+    for (const ripple of this.ripples) parent.add(ripple.mesh);
+  }
+
+  /** Day/night tint so spray/ripples never glow after dark. */
+  setLighting(color: THREE.Color, intensity: number): void {
+    const clamped = Math.min(1.6, Math.max(0.04, intensity));
+    this.lightUniform.value.setRGB(color.r * clamped, color.g * clamped, color.b * clamped);
+    for (const ripple of this.ripples) {
+      ripple.mesh.material.color.setRGB(
+        0.87 * this.lightUniform.value.r,
+        0.95 * this.lightUniform.value.g,
+        0.98 * this.lightUniform.value.b,
+      );
+    }
   }
 
   emit(x: number, y: number, z: number, amount: number, power = 1): void {
+    const ripple = this.ripples[this.rippleCursor];
+    this.rippleCursor = (this.rippleCursor + 1) % this.ripples.length;
+    ripple.life = ripple.maxLife = 0.85;
+    ripple.mesh.position.set(x, y + 0.03, z);
+    ripple.mesh.scale.setScalar(0.4 * power);
+    ripple.mesh.visible = true;
     for (let n = 0; n < amount; n++) {
       const i = this.cursor;
       this.cursor = (this.cursor + 1) % this.count;
@@ -116,5 +163,18 @@ export class SplashSystem {
 
     (this.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     alpha.needsUpdate = true;
+
+    for (const ripple of this.ripples) {
+      if (ripple.life <= 0) continue;
+      ripple.life -= dt;
+      if (ripple.life <= 0) {
+        ripple.mesh.visible = false;
+        ripple.mesh.material.opacity = 0;
+        continue;
+      }
+      const t = 1 - ripple.life / ripple.maxLife;
+      ripple.mesh.scale.setScalar(0.4 + t * 3.4);
+      ripple.mesh.material.opacity = (1 - t) * 0.55;
+    }
   }
 }

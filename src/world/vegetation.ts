@@ -62,6 +62,8 @@ export class Vegetation {
   private readonly terrain: Terrain;
   private readonly world: RAPIER.World;
   private lastChunkKey = '';
+  /** Shared wind uniforms for the foliage sway shader (time in seconds). */
+  private readonly swayUniforms = { uTime: { value: 0 }, uWind: { value: 1 } };
 
   constructor(terrain: Terrain, world: RAPIER.World, options: VegetationOptions = {}) {
     const density = options.density ?? 1;
@@ -161,9 +163,33 @@ export class Vegetation {
       rock: buildRock(),
     };
 
-    const material = new THREE.MeshStandardMaterial({
+    const foliageMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.92,
+      metalness: 0,
+      flatShading: true,
+    });
+    // Leaf/canopy sway: displacement grows with local height so trunks stay
+    // rooted; phase varies per instance so groves ripple instead of pulsing.
+    foliageMaterial.onBeforeCompile = shader => {
+      shader.uniforms.uTime = this.swayUniforms.uTime;
+      shader.uniforms.uWind = this.swayUniforms.uWind;
+      shader.vertexShader = 'uniform float uTime;\nuniform float uWind;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          vec4 swayOrigin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          float swayPhase = swayOrigin.x * 0.35 + swayOrigin.z * 0.27;
+          float swayAmt = smoothstep(0.15, 3.2, transformed.y);
+          float swaySin = sin(uTime * 1.7 + swayPhase) + 0.5 * sin(uTime * 3.1 + swayPhase * 1.7);
+          transformed.x += swaySin * 0.05 * swayAmt * uWind;
+          transformed.z += cos(uTime * 1.35 + swayPhase * 1.3) * 0.04 * swayAmt * uWind;
+        }`,
+      );
+    };
+    const rockMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.97,
       metalness: 0,
       flatShading: true,
     });
@@ -191,7 +217,7 @@ export class Vegetation {
       const cx = Number(cxs);
       const cz = Number(czs);
 
-      const mesh = new THREE.InstancedMesh(geometries[kind], material, items.length);
+      const mesh = new THREE.InstancedMesh(geometries[kind], kind === 'rock' ? rockMaterial : foliageMaterial, items.length);
       mesh.name = `veg-${key}`;
       mesh.castShadow = kind === 'pine' || kind === 'broadleaf';
       mesh.receiveShadow = true;
@@ -215,7 +241,9 @@ export class Vegetation {
   // ---------------------------------------------------------------- streaming
 
   /** Call once per frame with the player position. Cheap when nothing changed. */
-  update(playerPos: THREE.Vector3): void {
+  update(playerPos: THREE.Vector3, time = 0, wind = 1): void {
+    this.swayUniforms.uTime.value = time;
+    this.swayUniforms.uWind.value = Math.max(0, Math.min(3, wind));
     for (const item of this.meshes) {
       const x = item.cx * CHUNK - MAP + CHUNK / 2;
       const z = item.cz * CHUNK - MAP + CHUNK / 2;
@@ -319,33 +347,44 @@ function mergeOrThrow(parts: THREE.BufferGeometry[], label: string): THREE.Buffe
 }
 
 function buildPine(): THREE.BufferGeometry {
-  const trunk = paint(new THREE.CylinderGeometry(0.16, 0.24, 2.4, 4, 1), '#4a3524');
-  trunk.translate(0, 1.2, 0);
+  const trunk = paint(new THREE.CylinderGeometry(0.16, 0.26, 2.6, 6, 1), '#4a3524');
+  trunk.translate(0, 1.3, 0);
 
-  const coneA = paint(new THREE.ConeGeometry(1.5, 2.6, 7, 1), '#527969');
-  coneA.translate(0, 2.6, 0);
+  const coneA = paint(new THREE.ConeGeometry(1.55, 2.6, 10, 1), '#527969');
+  coneA.translate(0, 2.7, 0);
 
-  const coneB = paint(new THREE.ConeGeometry(1.05, 2.2, 7, 1), '#759477');
-  coneB.translate(0, 4.0, 0);
+  const coneB = paint(new THREE.ConeGeometry(1.12, 2.2, 10, 1), '#64876e');
+  coneB.translate(0, 4.1, 0);
 
-  return mergeOrThrow([trunk, coneA, coneB], 'pine');
+  const coneC = paint(new THREE.ConeGeometry(0.68, 1.7, 8, 1), '#759477');
+  coneC.translate(0, 5.3, 0);
+
+  return mergeOrThrow([trunk, coneA, coneB, coneC], 'pine');
 }
 
 function buildBroadleaf(): THREE.BufferGeometry {
-  const trunk = paint(new THREE.CylinderGeometry(0.18, 0.3, 2.0, 4, 1), '#513a26');
-  trunk.translate(0, 1.0, 0);
+  const trunk = paint(new THREE.CylinderGeometry(0.18, 0.32, 2.2, 6, 1), '#513a26');
+  trunk.translate(0, 1.1, 0);
 
-  const crown = paint(new THREE.IcosahedronGeometry(1.75, 0), '#8fa477');
+  const branch = paint(new THREE.CylinderGeometry(0.07, 0.12, 1.7, 5, 1), '#513a26');
+  branch.translate(0, 0.85, 0);
+  branch.rotateZ(0.7);
+  branch.translate(-0.35, 1.55, 0.15);
+
+  const crown = paint(new THREE.IcosahedronGeometry(1.75, 1), '#8fa477');
   crown.scale(1.15, 0.95, 1.15);
-  crown.translate(0, 3.1, 0);
+  crown.translate(0, 3.2, 0);
 
   const left = paint(new THREE.IcosahedronGeometry(1.1, 0), '#78946f');
   left.scale(1.1, 0.75, 1);
-  left.translate(-1.1, 2.5, 0.2);
-  const right = paint(new THREE.IcosahedronGeometry(1.25, 0), '#a4b985');
+  left.translate(-1.15, 2.55, 0.2);
+  const right = paint(new THREE.IcosahedronGeometry(1.28, 0), '#a4b985');
   right.scale(1.1, 0.8, 1);
-  right.translate(0.9, 3.0, -0.3);
-  return mergeOrThrow([trunk, crown, left, right], 'broadleaf');
+  right.translate(0.95, 3.05, -0.3);
+  const top = paint(new THREE.IcosahedronGeometry(0.95, 0), '#9cb383');
+  top.scale(1, 0.8, 1);
+  top.translate(0.15, 4.05, 0.25);
+  return mergeOrThrow([trunk, branch, crown, left, right, top], 'broadleaf');
 }
 
 function buildShrub(): THREE.BufferGeometry {

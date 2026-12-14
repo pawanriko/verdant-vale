@@ -39,6 +39,7 @@ export class GrassField {
     uFogNear: { value: number };
     uFogFar: { value: number };
     uFocus: { value: THREE.Vector2 };
+    uWindStrength: { value: number };
     uLightColor: { value: THREE.Color };
   };
 
@@ -82,6 +83,7 @@ export class GrassField {
       uFogNear: { value: 190 },
       uFogFar: { value: 820 },
       uFocus: { value: new THREE.Vector2() },
+      uWindStrength: { value: 1 },
       uLightColor: { value: new THREE.Color(1, 1, 1) },
     };
 
@@ -97,6 +99,7 @@ export class GrassField {
         attribute vec4 shape;
         uniform float uTime;
         uniform vec2 uFocus;
+        uniform float uWindStrength;
         uniform vec3 uLightColor;
         varying vec3 vColor;
         varying vec2 vUv;
@@ -115,7 +118,7 @@ export class GrassField {
           // Wind: bend grows with blade height so roots stay planted.
           float phase = world.x * 0.32 + world.z * 0.25;
           float gust = sin(uTime * 1.6 + phase) * 0.6 + sin(uTime * 0.83 + phase * 1.7) * 0.4;
-          float bend = gust * 0.16 * heightFactor * heightFactor;
+          float bend = gust * 0.16 * heightFactor * heightFactor * (0.45 + uWindStrength * 0.75);
           world.x += bend;
           world.z += bend * 0.7;
 
@@ -165,8 +168,9 @@ export class GrassField {
     this.rebuildHeights(0, 0);
   }
 
-  update(time: number, playerPos: THREE.Vector3, fog: THREE.Fog): void {
+  update(time: number, playerPos: THREE.Vector3, fog: THREE.Fog, windStrength = 1): void {
     this.uniforms.uTime.value = time;
+    this.uniforms.uWindStrength.value = Math.max(0.15, Math.min(3, windStrength));
     this.uniforms.uFogColor.value.copy(fog.color);
     this.uniforms.uFogNear.value = fog.near;
     this.uniforms.uFogFar.value = fog.far;

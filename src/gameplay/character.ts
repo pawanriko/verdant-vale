@@ -641,6 +641,7 @@ export class Traveller {
   update(
     dt: number, speed: number, grounded: boolean, verticalVelocity: number,
     flightMode: FlightMode = grounded ? 'ground' : 'fall', resting = false, seated = false,
+    windX = 0, windZ = 0,
   ): void {
     dt = clamp(dt, 0, 0.1);
     // Compensate variant group scaling so feet stay on the capsule bottom.
@@ -715,6 +716,7 @@ export class Traveller {
     this.chest.position.y = HIP_Y + bob + breathe - this.sitting * 0.43 - this.landing * 0.07 + collectK * 0.05;
     this.damp(this.chest.rotation, 'x', (grounded ? -0.02 - this.gait * 0.14 : -0.1) - this.flight * 0.3, dt, 8);
     this.capeMaterial.emissiveIntensity = this.collection * 0.6;
+    const windMag = Math.min(3, Math.hypot(windX, windZ));
     const positions = this.capeGeometry.getAttribute('position');
     for (let i = 0; i < positions.count; i++) {
       const x = this.capeRest[i * 3];
@@ -722,9 +724,11 @@ export class Traveller {
       const z = this.capeRest[i * 3 + 2];
       const t = (i % 21 - i % 3) / 18;
       const ripple = Math.sin(this.time * (3 + this.gait * 4) - t * 5 + x * 6);
-      positions.setXYZ(i, x * (1 + this.flight * t * 1.1),
-        y + this.flight * t * 0.62 + ripple * t * 0.025,
-        z + t * (this.gait * 0.16 + this.flight * 0.25 + ripple * 0.045));
+      // Wind streams the cape sideways/downstream in proportion to live gusts.
+      const flutter = Math.sin(this.time * 6.5 - t * 7 + x * 5 + z * 4) * t * 0.035 * (0.4 + windMag);
+      positions.setXYZ(i, x * (1 + this.flight * t * 1.1) + flutter + windZ * t * 0.05,
+        y + this.flight * t * 0.62 + ripple * t * 0.025 - windMag * t * 0.012,
+        z + t * (this.gait * 0.16 + this.flight * 0.25 + ripple * 0.045) + windX * t * 0.04);
     }
     positions.needsUpdate = true;
     this.capeGeometry.computeVertexNormals();

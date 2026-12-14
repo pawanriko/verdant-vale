@@ -5,7 +5,7 @@ import { FrameStats } from './core/frame-stats.ts';
 import { FrameLimiter } from './core/frame-limiter.ts';
 import { Terrain } from './world/terrain.ts';
 import { River } from './world/water.ts';
-import { riverSurfaceY } from './world/river-path.ts';
+import { riverCenterX, riverSurfaceY } from './world/river-path.ts';
 import { Vegetation } from './world/vegetation.ts';
 import { GrassField } from './world/grass.ts';
 import { SplashSystem } from './vfx/splash.ts';
@@ -139,19 +139,16 @@ async function boot(): Promise<void> {
   setProgress(68, 'Planting the valley...');
   const vegetation = new Vegetation(terrain, world, { density: 1 });
   scene.add(vegetation.group);
-  const vegetationMaterial = (() => {
-    let found: THREE.MeshStandardMaterial | undefined;
-    vegetation.group.traverse(object => {
-      if (!found && object instanceof THREE.InstancedMesh) {
-        found = object.material as THREE.MeshStandardMaterial;
-      }
-    });
-    return found;
-  })();
+  const terrainMaterial = (terrain.mesh.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+  const vegetationMaterials = new Set<THREE.MeshStandardMaterial>();
+  vegetation.group.traverse(object => {
+    if (object instanceof THREE.InstancedMesh) {
+      vegetationMaterials.add(object.material as THREE.MeshStandardMaterial);
+    }
+  });
   const applyVegetationTint = (id: RealmId) => {
-    vegetationMaterial?.color.set(
-      id === 'snow' ? '#cfe2ee' : id === 'desert' ? '#eccf9a' : id === 'floating' ? '#c2dcc8' : '#ffffff',
-    );
+    const tint = id === 'snow' ? '#cfe2ee' : id === 'desert' ? '#eccf9a' : id === 'floating' ? '#c2dcc8' : '#ffffff';
+    for (const material of vegetationMaterials) material.color.set(tint);
   };
 
   setProgress(80, 'Growing grass...');
@@ -167,7 +164,7 @@ async function boot(): Promise<void> {
   const splash = new SplashSystem();
   const bursts = new CollectBursts();
   scene.add(bursts.points);
-  scene.add(splash.points);
+  splash.attachTo(scene);
 
   // --- Player -------------------------------------------------------------
   setProgress(92, 'Placing the traveller...');
@@ -694,6 +691,9 @@ async function boot(): Promise<void> {
   });
   let lastCamYaw = camRig.yaw;
   let secondWindUsed = false;
+  let wasGrounded = true;
+  let prevVerticalSpeed = 0;
+  let landingDip = 0;
   const nearestAnimal = (): GrazerState | null => {
     let best: GrazerState | null = null;
     let bestSq = 12.25;
@@ -745,6 +745,21 @@ async function boot(): Promise<void> {
         const weatherScale = 0.6 + weatherSnapshot.wind * 1.2;
         player.tuning.windX = realmWind.x * weatherScale * altScale * (1 + Math.sin(windTime * 0.7) * 0.3);
         player.tuning.windZ = realmWind.z * weatherScale * altScale * (1 + Math.sin(windTime * 0.9 + 2) * 0.3);
+        // Thermals: rising air on sun-warmed slopes near the ground lifts a
+        // gliding traveller; strongest low over steep faces, desert noon best.
+        const px = player.position.x;
+        const pz = player.position.z;
+        const groundHere = terrain.heightAt(px, pz);
+        const gradX = terrain.heightAt(px + 3, pz) - terrain.heightAt(px - 3, pz);
+        const gradZ = terrain.heightAt(px, pz + 3) - terrain.heightAt(px, pz - 3);
+        const slopeMag = Math.hypot(gradX, gradZ) / 6;
+        const aboveGround = Math.max(0, player.position.y - groundHere);
+        const thermalBand = Math.max(0, 1 - Math.abs(aboveGround - 9) / 16);
+        const slopeFactor = Math.min(1, Math.max(0, (slopeMag - 0.3) / 1.1));
+        player.tuning.thermalLift = slopeFactor * thermalBand * 7.5 *
+          (0.35 + weatherSnapshot.wind * 0.55) * (currentRealm.id === 'desert' ? 1.45 : 1);
+        // Buoyancy while wading/swimming: partly offsets gravity in the river.
+        player.tuning.waterLift = inWater && !player.isGrounded ? 13 : 0;
       }
 
       if (!exploration.boating && gameState === 'playing') player.update(FIXED_DT, input, camRig.yawForMovement);
@@ -782,6 +797,7 @@ async function boot(): Promise<void> {
     const interact = input.consumeInteract();
     let interactUsed = false;
     if (interact && gameState === 'playing' && sideQuests?.raceRunning) {
+      // Race cancel works anywhere on course: Interact abandons the run.
       sideQuests.cancelRace();
       interactUsed = true;
     } else if (interact && gameState === 'playing' && mountedAnimal && !exploration.boating) {
@@ -872,9 +888,23 @@ async function boot(): Promise<void> {
     waypointMarker.x = progress.waypoint?.x ?? NaN;
     waypointMarker.z = progress.waypoint?.z ?? NaN;
     minimap.update(renderDt, player, mapMarkers, prefs.mapVisible);
-    traveller.update(renderDt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting, exploration.boating || mountedAnimal !== null);
+    traveller.update(renderDt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting, exploration.boating || mountedAnimal !== null, player.tuning.windX, player.tuning.windZ);
     if (gameState === 'home') camRig.yaw += renderDt * 0.055;
     camRig.update(renderDt, input, player.position, world, player.collider);
+    // Landing impact: a short camera dip proportional to fall speed.
+    if (!wasGrounded && player.isGrounded && prevVerticalSpeed < -7) {
+      landingDip = Math.min(0.4, (-prevVerticalSpeed - 7) * 0.035);
+    }
+    wasGrounded = player.isGrounded;
+    prevVerticalSpeed = player.verticalSpeed;
+    if (landingDip > 0.004) {
+      camera.position.y -= landingDip;
+      landingDip *= Math.exp(-renderDt * 7);
+    } else landingDip = 0;
+    // Underwater tint when the camera itself dips into the river.
+    const camUnderwater = camera.position.y < riverSurfaceY(camera.position.z) + 0.15 &&
+      Math.abs(camera.position.x - riverCenterX(camera.position.z)) < 26;
+    document.body.classList.toggle('underwater', camUnderwater && gameState === 'playing');
 
     weatherSnapshot = weather.update(renderDt, t, player.position);
     // Snap the shadow focus to texels so shadows do not shimmer while walking.
@@ -888,7 +918,7 @@ async function boot(): Promise<void> {
     const fog = scene.fog as THREE.Fog;
     lightDir.copy(sun.position).sub(snappedFocus).normalize();
     river.update(t, fog, sun.color, sun.intensity * 0.45 + hemi.intensity * 0.3, lightDir);
-    atmosphere.update(t, player.position);
+    atmosphere.update(t, player.position, player.tuning.windX * 1.7, player.tuning.windZ * 1.7, renderDt);
     life.setRidden(mountedAnimal, player.horizontalSpeed);
     life.update(t, renderDt, player.position);
     if (mountedAnimal) {
@@ -926,13 +956,22 @@ async function boot(): Promise<void> {
     document.body.classList.toggle('ui-idle',
       !photo.enabled && !preferences.paused && !minimap.fullMapOpen && now - lastUiActive > 5000);
     terrain.update(player.position);
-    vegetation.update(player.position);
+    const windStrength = 0.6 + weatherSnapshot.wind * 1.2;
+    vegetation.update(player.position, t, windStrength);
+    // Wet ground sheen in rain: roughness eases down while it pours.
+    const wetBlend = Math.min(1, renderDt * 2.5);
+    const precipNow = Math.max(0, Math.min(1, weatherSnapshot.precipitation));
+    terrainMaterial.roughness += (0.96 - precipNow * 0.42 - terrainMaterial.roughness) * wetBlend;
+    for (const material of vegetationMaterials) {
+      material.roughness += (0.92 - precipNow * 0.3 - material.roughness) * wetBlend;
+    }
     grass.mesh.visible = currentRealm.id === 'valley';
     grass.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
     atmosphere.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
     life.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
     exploration.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
-    grass.update(t, player.position, fog);
+    splash.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
+    grass.update(t, player.position, fog, windStrength);
     splash.update(renderDt);
     bursts.update(t);
     energy.value = player.capeEnergy;

@@ -8,6 +8,8 @@ const CLOUDS = { count: 96, span: 340, minAltitude: 30, maxAltitude: 90 };
 export class Atmosphere {
   private readonly material: THREE.ShaderMaterial;
   private readonly mesh: THREE.Mesh;
+  /** Integrated cloud drift (metres, wrapped to the 340 m field). */
+  private readonly drift = new THREE.Vector2(0, 0);
 
   constructor(scene: THREE.Scene) {
     const geometry = new THREE.InstancedBufferGeometry();
@@ -35,6 +37,7 @@ export class Atmosphere {
       uniforms: {
         ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         time: { value: 0 }, player: { value: new THREE.Vector3() },
+        uWind: { value: new THREE.Vector2(0, 0) },
         ivory: { value: new THREE.Color('#fff3d9') },
         apricot: { value: new THREE.Color('#edc5a2') },
         uLightColor: { value: new THREE.Color(1, 1, 1) },
@@ -46,12 +49,13 @@ export class Atmosphere {
         attribute vec2 cloudSize;
         uniform float time;
         uniform vec3 player;
+        uniform vec2 uWind;
         varying vec2 cloudUv;
         varying float fade;
         void main() {
           cloudUv = uv;
           vec3 world = center;
-          world.x += time * 0.65;
+          world.xz += uWind;
           world.xz = mod(world.xz - player.xz + 170.0, 340.0) - 170.0 + player.xz;
           float distanceToCloud = length(world - cameraPosition);
           // Fade before crossing a billboard, avoiding a visible plane slice.
@@ -97,10 +101,21 @@ export class Atmosphere {
     );
   }
 
-  /** Absolute elapsed seconds, not delta seconds. */
-  update(time: number, playerPosition: THREE.Vector3): void {
+  /**
+   * Absolute elapsed seconds for shader shimmer. Wind (m/s, live weather) is
+   * INTEGRATED over dt into a wrapped drift offset — multiplying a varying
+   * wind by absolute time would oscillate/teleport the field instead.
+   */
+  update(time: number, playerPosition: THREE.Vector3, windX = 0.65, windZ = 0, dt = 0): void {
     this.material.uniforms.time.value = time;
     (this.material.uniforms.player.value as THREE.Vector3).copy(playerPosition);
+    const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0;
+    const wrap = (v: number) => ((v % 340) + 340) % 340;
+    this.drift.set(
+      wrap(this.drift.x + THREE.MathUtils.clamp(windX, -6, 6) * step),
+      wrap(this.drift.y + THREE.MathUtils.clamp(windZ, -6, 6) * step),
+    );
+    (this.material.uniforms.uWind.value as THREE.Vector2).copy(this.drift);
   }
 
   dispose(): void {

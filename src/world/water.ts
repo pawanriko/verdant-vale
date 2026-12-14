@@ -121,11 +121,16 @@ export class River {
           float shore = 1.0 - smoothstep(${(RIVER_HALF_WIDTH - 7).toFixed(1)}, ${(RIVER_HALF_WIDTH + 1).toFixed(1)}, dx);
           if (shore <= 0.01) discard;
 
-          // Rebuilding a normal from the wave derivatives keeps the glint moving.
+          // Two flow-scrolled detail layers move downstream (+z with vUv.y),
+          // so the current visibly runs instead of standing still. Rebuilding
+          // a normal from their derivatives keeps the glint moving.
+          float flowA = sin(vWorld.z * 1.9 - uTime * 2.6 + sin(vWorld.x * 0.8 + uTime * 0.7) * 1.4);
+          float flowB = sin((vWorld.x + vWorld.z) * 2.7 - uTime * 3.8 + sin(vWorld.z * 0.6 - uTime) * 1.2);
+          float flowC = sin(vWorld.z * 5.5 - uTime * 6.0 + vWorld.x * 3.1);
           vec3 normal = normalize(vec3(
-            cos(vWorld.x * 0.21 + vWorld.z * 0.42 + uTime * 2.3) * 0.12,
+            cos(vWorld.x * 0.21 + vWorld.z * 0.42 + uTime * 2.3) * 0.12 + (flowA + flowB * 0.6) * 0.05,
             1.0,
-            cos(vWorld.z * 0.17 + vWorld.x * 0.42 - uTime * 1.1) * 0.12
+            cos(vWorld.z * 0.17 + vWorld.x * 0.42 - uTime * 1.1) * 0.12 + (flowA * 0.7 + flowC * 0.35) * 0.045
           ));
 
           float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.2);
@@ -133,16 +138,24 @@ export class River {
           // Deep at the centreline, shallow at the banks.
           float depthMix = 1.0 - smoothstep(3.0, 24.0, dx);
           vec3 color = mix(uShallow, uDeep, depthMix);
-          color = mix(color, uSky, fresnel * 0.32);
+          color = mix(color, uSky, fresnel * 0.4);
           color *= uLight;
 
           vec3 halfVec = normalize(viewDir + uSunDir);
           float spec = pow(max(dot(normal, halfVec), 0.0), 42.0);
-          color += uSunColor * spec * 0.38;
+          float sparkle = pow(max(dot(normal, halfVec), 0.0), 160.0) * (0.6 + 0.4 * flowB);
+          color += uSunColor * (spec * 0.38 + sparkle * 0.5);
 
-          // Slow foam lines following the flow.
-          float streak = smoothstep(0.88, 1.0, sin(vUv.y * 1.6 + uTime * 1.3 + dx * 0.12) * 0.5 + 0.5);
-          color += vec3(streak * 0.05);
+          // Current streaks racing downstream, brightest mid-channel.
+          float streak = smoothstep(0.86, 1.0, sin(vUv.y * 2.4 - uTime * 3.4 + dx * 0.35 + sin(vWorld.x * 1.4) * 2.0) * 0.5 + 0.5);
+          color += vec3(0.75, 0.88, 0.9) * streak * 0.07 * depthMix * uLight;
+
+          // Animated foam where the current meets the banks (lit, never glowing).
+          float foamBand = smoothstep(${(RIVER_HALF_WIDTH - 5).toFixed(1)}, ${(RIVER_HALF_WIDTH - 1.2).toFixed(1)}, dx)
+            * (1.0 - smoothstep(${(RIVER_HALF_WIDTH - 0.4).toFixed(1)}, ${(RIVER_HALF_WIDTH + 0.8).toFixed(1)}, dx));
+          float foamNoise = 0.5 + 0.5 * sin(vUv.y * 9.0 - uTime * 4.2 + sin(dx * 2.4 + uTime * 1.3) * 2.4);
+          float foam = foamBand * smoothstep(0.45, 0.9, foamNoise);
+          color += vec3(0.92, 0.97, 0.98) * foam * 0.4 * uLight;
 
           float dist = length(cameraPosition - vWorld);
           color = mix(color, uFogColor, smoothstep(uFogNear, uFogFar, dist));

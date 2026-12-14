@@ -188,6 +188,12 @@ export class Player {
     }
     const gliding = !this.grounded && input.jumpHeldDown && this.energy > 0;
     if (!launched) this.velocity.y -= (gliding ? this.tuning.glideGravity : this.tuning.gravity) * dt;
+    if (!this.grounded) {
+      // Thermals (set by main from slope/altitude) and wading buoyancy (set
+      // while the body is in the river) both add gentle upward acceleration.
+      const lift = clamp(this.tuning.thermalLift || 0, 0, 8) + clamp(this.tuning.waterLift || 0, 0, 16);
+      if (lift > 0) this.velocity.y += lift * dt;
+    }
     if (gliding) this.energy = Math.max(0, this.energy - this.tuning.glideDrain * dt);
     this.velocity.y = clamp(this.velocity.y,
       -(gliding && this.energy > 0 ? this.tuning.glideFallSpeed : this.tuning.maxFallSpeed),
