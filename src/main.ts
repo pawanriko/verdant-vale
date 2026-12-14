@@ -28,6 +28,7 @@ import { PostProcessing } from './world/post-processing.ts';
 import { Exploration } from './world/exploration.ts';
 import { SideQuests } from './tasks/side-quests.ts';
 import { PhotoMode } from './ui/photo-mode.ts';
+import { HomeScreen } from './ui/home-screen.ts';
 import { App } from '@capacitor/app';
 import './style.css';
 
@@ -39,6 +40,28 @@ async function boot(): Promise<void> {
   const hud = document.querySelector<HTMLDivElement>('#hud')!;
   const loader = document.querySelector<HTMLDivElement>('#loader')!;
   const loaderText = document.querySelector<HTMLDivElement>('#loader-text')!;
+  const loaderBar = document.querySelector<HTMLSpanElement>('#loader-bar-fill')!;
+  const loaderPct = document.querySelector<HTMLSpanElement>('#loader-pct')!;
+  const loaderTip = document.querySelector<HTMLParagraphElement>('#loader-tip')!;
+  const setProgress = (pct: number, label: string) => {
+    loaderText.textContent = label;
+    loaderBar.style.width = `${pct}%`;
+    loaderPct.textContent = `${pct}%`;
+  };
+  const LOADING_TIPS = [
+    'Hold Space in the air to glide — tap again to flap higher.',
+    'Golden light seeds refill your cape. Landing also restores it.',
+    'Rest with Q to recharge, or kindle shrines for sunshards.',
+    'Tap the full map anywhere to drop a waypoint.',
+    'Ride a grazer, sail the river, or dash with F.',
+    'Photo mode (P) hides the HUD — frame the perfect sunset.',
+  ];
+  let tipIndex = 0;
+  loaderTip.textContent = LOADING_TIPS[0];
+  const tipTimer = window.setInterval(() => {
+    tipIndex = (tipIndex + 1) % LOADING_TIPS.length;
+    loaderTip.textContent = LOADING_TIPS[tipIndex];
+  }, 2600);
   const energy = document.querySelector<HTMLMeterElement>('#cape-energy')!;
   const flightLabel = document.querySelector<HTMLElement>('#flight-label')!;
   const preferenceStore = new PreferenceStore();
@@ -49,7 +72,7 @@ async function boot(): Promise<void> {
   let lastPrefTimeOfDay = prefs.timeOfDay;
 
   // --- Physics ------------------------------------------------------------
-  loaderText.textContent = 'Starting physics...';
+  setProgress(12, 'Starting physics...');
   await RAPIER.init();
 
   const world = new RAPIER.World({ x: 0, y: -26, z: 0 });
@@ -100,7 +123,7 @@ async function boot(): Promise<void> {
   const skyCycle = new SkyCycle(scene, sun, hemi, scene.fog as THREE.Fog);
 
   // --- Terrain ------------------------------------------------------------
-  loaderText.textContent = 'Sculpting terrain...';
+  setProgress(38, 'Sculpting terrain...');
   const terrain = new Terrain({ size: 1000, resolution: 256, seed: 20261313 });
   scene.add(terrain.mesh);
 
@@ -108,12 +131,12 @@ async function boot(): Promise<void> {
   world.createCollider(terrain.colliderDesc(), groundBody);
 
   // --- World dressing ------------------------------------------------------
-  loaderText.textContent = 'Carving the river...';
+  setProgress(52, 'Carving the river...');
   const river = new River(terrain.size);
   scene.add(river.mesh);
   river.update(0, scene.fog as THREE.Fog);
 
-  loaderText.textContent = 'Planting the valley...';
+  setProgress(68, 'Planting the valley...');
   const vegetation = new Vegetation(terrain, world, { density: 1 });
   scene.add(vegetation.group);
   const vegetationMaterial = (() => {
@@ -131,7 +154,7 @@ async function boot(): Promise<void> {
     );
   };
 
-  loaderText.textContent = 'Growing grass...';
+  setProgress(80, 'Growing grass...');
   let grassTier: 'low' | 'high' | 'ultra' = prefs.quality === 'balanced' ? 'low' : prefs.quality === 'ultra' ? 'ultra' : 'high';
   let grass = new GrassField(terrain, {
     quality: grassTier,
@@ -147,7 +170,7 @@ async function boot(): Promise<void> {
   scene.add(splash.points);
 
   // --- Player -------------------------------------------------------------
-  loaderText.textContent = 'Placing the traveller...';
+  setProgress(92, 'Placing the traveller...');
   const spawn = terrain.findSpawn();
   spawn.y += 1.1;
 
@@ -517,6 +540,37 @@ async function boot(): Promise<void> {
     else void App.exitApp();
   }).catch(() => { /* browser/WebView without the native bridge */ });
 
+  let gameState: 'home' | 'playing' = 'home';
+  document.body.classList.add('at-home');
+  const enterGame = () => {
+    if (gameState === 'playing') return;
+    gameState = 'playing';
+    document.body.classList.remove('at-home');
+    home.hide();
+    skyCycle.setLocked(prefs.lockTime);
+    if (prefs.lockTime) skyCycle.setTimeOfDay(prefs.timeOfDay);
+    camRig.snap(player.position, world, player.collider);
+    input.reset();
+  };
+  const showHome = () => {
+    if (gameState === 'home') return;
+    gameState = 'home';
+    document.body.classList.add('at-home');
+    input.reset();
+    skyCycle.setLocked(true);
+    skyCycle.setTimeOfDay(0.72);
+    home.show();
+  };
+  const home = new HomeScreen({
+    onPlay: enterGame,
+    onSettings: () => preferences.show(),
+    onCharacters: () => preferences.show('#character'),
+  }, () => progress.lights.length > 0 || progress.tasks.length > 0 || progress.xp > 0);
+  document.querySelector<HTMLButtonElement>('#home-button')?.addEventListener('click', event => {
+    (event.currentTarget as HTMLElement).blur();
+    showHome();
+  });
+
   let guiVisible = false;
   window.addEventListener('keydown', (e) => {
     const target = e.target;
@@ -526,7 +580,7 @@ async function boot(): Promise<void> {
       guiVisible = !guiVisible;
       hud.hidden = !guiVisible;
     }
-    if (e.code === 'KeyR') {
+    if (e.code === 'KeyR' && gameState === 'playing') {
       mountedAnimal = null;
       exploration.cancelBoating();
       realms.setCurrent('valley');
@@ -581,12 +635,19 @@ async function boot(): Promise<void> {
     exploration,
     bursts,
     photo,
+    home,
+    get gameState() { return gameState; },
     get sideQuests() { return sideQuests; },
     get mountedAnimal() { return mountedAnimal; },
   };
 
+  setProgress(100, 'Ready');
+  window.clearInterval(tipTimer);
   loader.style.opacity = '0';
-  setTimeout(() => loader.remove(), 600);
+  window.setTimeout(() => loader.remove(), 600);
+  skyCycle.setLocked(true);
+  skyCycle.setTimeOfDay(0.72);
+  home.show();
 
   // --- Loop ---------------------------------------------------------------
   let accumulator = 0;
@@ -663,7 +724,7 @@ async function boot(): Promise<void> {
         player.tuning.windZ = realmWind.z * weatherScale * altScale * (1 + Math.sin(windTime * 0.9 + 2) * 0.3);
       }
 
-      if (!exploration.boating) player.update(FIXED_DT, input, camRig.yawForMovement);
+      if (!exploration.boating && gameState === 'playing') player.update(FIXED_DT, input, camRig.yawForMovement);
       world.step();
       accumulator -= FIXED_DT;
       steps++;
@@ -694,19 +755,19 @@ async function boot(): Promise<void> {
     if (renderDt > 0) frameStats.record(renderDt * 1000);
 
     const t = now * 0.001;
-    if (input.consumePhoto() && !minimap.fullMapOpen) photo.toggle();
+    if (gameState === 'playing' && input.consumePhoto() && !minimap.fullMapOpen) photo.toggle();
     const interact = input.consumeInteract();
     let interactUsed = false;
-    if (interact && sideQuests?.raceRunning && exploration.raceRings[0] &&
+    if (interact && gameState === 'playing' && sideQuests?.raceRunning && exploration.raceRings[0] &&
       (player.position.x - exploration.raceRings[0].x) ** 2 +
       (player.position.z - exploration.raceRings[0].z) ** 2 <= 36) {
       sideQuests.cancelRace();
       interactUsed = true;
-    } else if (interact && mountedAnimal && !exploration.boating) {
+    } else if (interact && gameState === 'playing' && mountedAnimal && !exploration.boating) {
       mountedAnimal = null;
       interactUsed = true;
       journey.showMessage('You slip down from the grazer.');
-    } else if (interact && !exploration.boating) {
+    } else if (interact && gameState === 'playing' && !exploration.boating) {
       // Mounting never hijacks Interact near a portal, shrine, note, landmark,
       // the boat or the vendor/forge area: those systems answer first.
       const px2 = player.position.x;
@@ -729,9 +790,9 @@ async function boot(): Promise<void> {
         journey.showMessage('Riding — Shift to hurry. Space leaps off into a glide.');
       }
     }
-    const explorationResult = exploration.update(t, renderDt, player, input.moveAxis(), interact && !interactUsed);
+    const explorationResult = exploration.update(t, renderDt, player, gameState === 'playing' ? input.moveAxis() : { x: 0, y: 0 }, gameState === 'playing' && interact && !interactUsed);
     interactUsed ||= explorationResult.consumed;
-    if (explorationResult.seat) {
+    if (explorationResult.seat && gameState === 'playing') {
       player.teleport(explorationResult.seat.x, explorationResult.seat.y, explorationResult.seat.z);
     }
     if (mountedAnimal && player.verticalSpeed > 4) mountedAnimal = null;
@@ -748,19 +809,26 @@ async function boot(): Promise<void> {
       journey.showMessage('Second Wind! Your cape fills itself once more.');
       sound.play('task');
     }
-    const portalUsed = interactUsed ? false : realms.update(t, player, interact);
-    journey.update(renderDt, t, !interactUsed && !portalUsed && interact);
-    sideQuests?.update(renderDt, player.position);
-    if (currentRealm.id !== 'valley') journey.area = currentRealm.name;
-    if (progress.waypoint) {
-      const dist = Math.round(Math.hypot(player.position.x - progress.waypoint.x, player.position.z - progress.waypoint.z));
-      journey.objective += ` · Waypoint ${dist} m`;
+    const portalUsed = interactUsed || gameState !== 'playing' ? false : realms.update(t, player, interact);
+    if (gameState === 'playing') {
+      journey.update(renderDt, t, !interactUsed && !portalUsed && interact);
+      sideQuests?.update(renderDt, player.position);
     }
-    if (sideQuests?.raceRunning) {
-      journey.objective += ` · Race ring ${sideQuests.raceNext + 1}/${sideQuests.ringsTotal} · ${sideQuests.raceElapsedSeconds.toFixed(0)}s`;
-    } else if (progress.raceBest !== null && exploration.raceRings[0] &&
-      player.position.distanceToSquared(exploration.raceRings[0]) <= 625) {
-      journey.objective += ` · Best race ${progress.raceBest.toFixed(1)}s`;
+    if (currentRealm.id !== 'valley') journey.area = currentRealm.name;
+    // Suffixes are appended to journey.objective, which journey.update()
+    // only resets while playing — never append at the home screen or the
+    // string (and its re-highlight) would grow unbounded every frame.
+    if (gameState === 'playing') {
+      if (progress.waypoint) {
+        const dist = Math.round(Math.hypot(player.position.x - progress.waypoint.x, player.position.z - progress.waypoint.z));
+        journey.objective += ` · Waypoint ${dist} m`;
+      }
+      if (sideQuests?.raceRunning) {
+        journey.objective += ` · Race ring ${sideQuests.raceNext + 1}/${sideQuests.ringsTotal} · ${sideQuests.raceElapsedSeconds.toFixed(0)}s`;
+      } else if (progress.raceBest !== null && exploration.raceRings[0] &&
+        player.position.distanceToSquared(exploration.raceRings[0]) <= 625) {
+        journey.objective += ` · Best race ${progress.raceBest.toFixed(1)}s`;
+      }
     }
     journeyHud.update(journey);
     const activeLandmark = Math.min(journey.completed, journey.landmarks.length - 1);
@@ -780,6 +848,7 @@ async function boot(): Promise<void> {
     waypointMarker.z = progress.waypoint?.z ?? NaN;
     minimap.update(renderDt, player, mapMarkers, prefs.mapVisible);
     traveller.update(renderDt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting, exploration.boating || mountedAnimal !== null);
+    if (gameState === 'home') camRig.yaw += renderDt * 0.055;
     camRig.update(renderDt, input, player.position, world, player.collider);
 
     weatherSnapshot = weather.update(renderDt, t, player.position);

@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-180.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0e1a12" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -27,11 +28,16 @@
       <strong>Space</strong> jump / glide / flap · <strong>F</strong> dash · <strong>Q</strong> rest · <strong>E</strong> interact · <strong>P</strong> photo · <strong>H</strong> diagnostics
     </div>
 
+    <button id="home-button" type="button" aria-label="Back to home screen">Home</button>
+
     <div id="loader">
       <div class="loader-inner">
+        <img class="loader-logo" src="/logo.svg" alt="Verdant Vale emblem">
         <h1>Verdant Vale</h1>
         <p id="loader-text">Preparing the valley…</p>
-        <div class="bar"><span></span></div>
+        <div class="bar"><span id="loader-bar-fill"></span></div>
+        <div class="loader-progress-row"><span id="loader-pct">0%</span></div>
+        <p id="loader-tip" aria-live="polite"></p>
         <small>A quiet journey on borrowed winds</small>
       </div>
     </div>

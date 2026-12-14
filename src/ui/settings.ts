@@ -205,13 +205,7 @@ export class Settings {
       this.refresh();
     });
 
-    this.button.addEventListener('click', () => {
-      this.button.blur();
-      document.exitPointerLock?.();
-      this.hooks.onResetInput();
-      this.refresh();
-      if (!this.dialog.open) this.dialog.showModal();
-    });
+    this.button.addEventListener('click', () => this.show());
     q<HTMLButtonElement>('#buySwift').addEventListener('click', () => { this.hooks.onBuyTalent('swift'); this.refresh(); });
     q<HTMLButtonElement>('#buyWings').addEventListener('click', () => { this.hooks.onBuyTalent('wings'); this.refresh(); });
     q<HTMLButtonElement>('#buyDeep').addEventListener('click', () => { this.hooks.onBuyTalent('deepLight'); this.refresh(); });
@@ -222,6 +216,16 @@ export class Settings {
     this.dialog.addEventListener('close', () => this.hooks.onResetInput());
     this.refresh();
     this.hooks.onPreferencesChanged(this.store.prefs);
+  }
+
+  /** Opens the dialog (from the HUD button or the home screen). */
+  show(sectionId?: string): void {
+    this.button.blur();
+    document.exitPointerLock?.();
+    this.hooks.onResetInput();
+    this.refresh();
+    if (!this.dialog.open) this.dialog.showModal();
+    if (sectionId) this.dialog.querySelector(sectionId)?.scrollIntoView({ block: 'start' });
   }
 
   get paused(): boolean { return this.dialog.open; }
