@@ -22,7 +22,11 @@ export class River {
     uFogNear: { value: number };
     uFogFar: { value: number };
     uLight: { value: THREE.Color };
+    uDayness: { value: number };
   };
+
+  private static readonly SKY_NIGHT = new THREE.Color('#16283f');
+  private static readonly SKY_DAY = new THREE.Color('#79aee0');
 
   constructor(size = 1000, width = 120, stations = 200) {
     const positions: number[] = [];
@@ -55,15 +59,16 @@ export class River {
 
     this.uniforms = {
       uTime: { value: 0 },
-      uDeep: { value: new THREE.Color('#1f5560') },
-      uShallow: { value: new THREE.Color('#5aa39a') },
-      uSky: { value: new THREE.Color('#8fb4c9') },
+      uDeep: { value: new THREE.Color('#0e4d7a') },
+      uShallow: { value: new THREE.Color('#3b8ab5') },
+      uSky: { value: new THREE.Color('#79aee0') },
       uSunDir: { value: new THREE.Vector3(0.45, 0.78, 0.44).normalize() },
       uSunColor: { value: new THREE.Color('#fff2d6') },
       uFogColor: { value: new THREE.Color('#cfe0ee') },
       uFogNear: { value: 190 },
       uFogFar: { value: 820 },
       uLight: { value: new THREE.Color(1, 1, 1) },
+      uDayness: { value: 1 },
     };
 
     const material = new THREE.ShaderMaterial({
@@ -103,6 +108,7 @@ export class River {
         uniform float uFogFar;
         uniform float uTime;
         uniform vec3 uLight;
+        uniform float uDayness;
         varying vec3 vWorld;
         varying float vWave;
         varying vec2 vUv;
@@ -135,10 +141,13 @@ export class River {
 
           float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.2);
 
-          // Deep at the centreline, shallow at the banks.
-          float depthMix = 1.0 - smoothstep(3.0, 24.0, dx);
+          // Deep at the centreline, shallow at the banks. Clear blue by day:
+          // the base colours are blue (never tan/green), and the fresnel
+          // reflection follows the sky (blue day / golden dusk / dark night
+          // via uSky, computed on the CPU), not the warm fog colour.
+          float depthMix = 1.0 - smoothstep(2.0, 16.0, dx);
           vec3 color = mix(uShallow, uDeep, depthMix);
-          color = mix(color, uSky, fresnel * 0.4);
+          color = mix(color, uSky, fresnel * 0.45);
           color *= uLight;
 
           vec3 halfVec = normalize(viewDir + uSunDir);
@@ -155,12 +164,12 @@ export class River {
             * (1.0 - smoothstep(${(RIVER_HALF_WIDTH - 0.4).toFixed(1)}, ${(RIVER_HALF_WIDTH + 0.8).toFixed(1)}, dx));
           float foamNoise = 0.5 + 0.5 * sin(vUv.y * 9.0 - uTime * 4.2 + sin(dx * 2.4 + uTime * 1.3) * 2.4);
           float foam = foamBand * smoothstep(0.45, 0.9, foamNoise);
-          color += vec3(0.92, 0.97, 0.98) * foam * 0.4 * uLight;
+          color += vec3(0.92, 0.97, 0.98) * foam * 0.4 * uLight * (0.25 + 0.75 * uDayness);
 
           float dist = length(cameraPosition - vWorld);
           color = mix(color, uFogColor, smoothstep(uFogNear, uFogFar, dist));
 
-          float alpha = mix(0.45, 0.9, depthMix) * shore * mix(0.75, 1.0, fresnel);
+          float alpha = mix(0.72, 0.94, depthMix) * shore * mix(0.8, 1.0, fresnel);
 
           gl_FragColor = vec4(color, alpha);
 
@@ -180,11 +189,21 @@ export class River {
     this.uniforms.uFogColor.value.copy(fog.color);
     this.uniforms.uFogNear.value = fog.near;
     this.uniforms.uFogFar.value = fog.far;
-    this.uniforms.uSky.value.copy(fog.color);
     if (lightColor) {
       const clamped = Math.max(0.05, intensity);
       this.uniforms.uLight.value.copy(lightColor).multiplyScalar(clamped);
       this.uniforms.uSunColor.value.copy(lightColor).multiplyScalar(clamped * 0.8);
+      // Sky reflection colour by time of day: dark blue at night, clear sky
+      // blue by day, blended toward the warm sun colour at low sun angles
+      // (golden sunset). uDayness also drives foam/streak brightness.
+      const dayness = Math.min(1, Math.max(0, (intensity - 0.35) / 0.75));
+      this.uniforms.uDayness.value = dayness;
+      const sky = this.uniforms.uSky.value;
+      sky.copy(River.SKY_NIGHT).lerp(River.SKY_DAY, dayness);
+      if (lightDir) {
+        const dusk = Math.min(1, Math.max(0, 1 - Math.abs(lightDir.y - 0.25) / 0.25)) * dayness;
+        sky.lerp(lightColor, dusk * 0.55);
+      }
     }
     if (lightDir) this.uniforms.uSunDir.value.copy(lightDir);
   }
