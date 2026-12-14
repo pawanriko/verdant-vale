@@ -88,8 +88,8 @@ export class SideQuests {
     return this.ringPositions.length;
   }
 
-  /** Cancels a running race with no reward (also used by the 3-minute timeout). */
-  cancelRace(): void {
+  /** Cancels a running race with no reward. Exactly one toast per cancel. */
+  cancelRace(reason: 'cancel' | 'timeout' = 'cancel'): void {
     if (this.raceState !== 'running') return;
     this.raceState = 'idle';
     this.nextRing = 0;
@@ -98,7 +98,9 @@ export class SideQuests {
     // again from outside the start radius re-arms the race.
     this.raceSuppressed = true;
     this.syncRings();
-    this.hooks.toast('Wind race cancelled — the rings rest until you return.');
+    this.hooks.toast(reason === 'timeout'
+      ? 'The wind race faded (3 minutes) — return to the golden ring to try again.'
+      : 'Wind race cancelled — the rings rest until you return.');
   }
 
   onNote(id: string): void {
@@ -165,8 +167,7 @@ export class SideQuests {
     if (this.raceState === 'running') {
       this.raceElapsed += step;
       if (this.raceElapsed > RACE_TIMEOUT_SECONDS) {
-        this.cancelRace();
-        this.hooks.toast('The wind race faded (3 minutes) — return to the golden ring to try again.');
+        this.cancelRace('timeout');
       } else {
         const passDistanceSq = RACE_PASS_DISTANCE * RACE_PASS_DISTANCE;
         if (this.distanceSq(playerPosition, this.ringPositions[this.nextRing]) <= passDistanceSq) {
@@ -203,8 +204,9 @@ export class SideQuests {
     const best = previousBest === null ? elapsed : Math.min(previousBest, elapsed);
     const isRecord = previousBest === null || elapsed < previousBest;
     this.progress.raceBest = best;
-    // Repeat-finish XP is capped (persisted counter): first finish pays full,
-    // the next five repeats pay a diminishing bonus, later ones currency only.
+    // Repeat-finish rewards are capped (persisted counter): first finish pays
+    // full, the next five repeats pay a diminishing bonus, later finishes pay
+    // nothing at all — the race can never be farmed for shards/XP forever.
     const paysBonus = previousBest !== null && this.progress.raceBonuses < 5;
     if (paysBonus) this.progress.raceBonuses++;
     this.persist();
@@ -218,8 +220,8 @@ export class SideQuests {
       this.hooks.award(10, 5);
       this.hooks.toast(`Wind race complete in ${elapsed.toFixed(1)}s — best ${best.toFixed(1)}s. (+10 XP, +5 sunshards)`);
     } else {
-      this.hooks.award(0, 5);
-      this.hooks.toast(`Wind race complete in ${elapsed.toFixed(1)}s — best ${best.toFixed(1)}s.`);
+      this.hooks.award(0, 0);
+      this.hooks.toast(`Wind race complete in ${elapsed.toFixed(1)}s — best ${best.toFixed(1)}s. The rings rest now; personal bests still count.`);
     }
     this.raceState = 'idle';
     this.nextRing = 0;

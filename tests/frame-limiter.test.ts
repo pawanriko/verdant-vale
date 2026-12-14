@@ -30,6 +30,27 @@ test('limits hold under alternating frame jitter', () => {
   assert.ok(Math.abs(renders - 1440) <= 3, `renders=${renders}`);
 });
 
+test('every panel/limit ratio averages the requested rate (panel-capped above)', () => {
+  // Regression: the old half-interval credit cap under-rendered 120@144 Hz
+  // to 108 and 144@165 Hz to 132. The deadline grid must average exactly
+  // min(limit, panel) for all combinations, within one frame over 20 s.
+  for (const panel of [60, 90, 120, 144, 165, 240]) {
+    for (const limit of [30, 60, 90, 120, 144, 165, 240]) {
+      const renders = simulate(limit, 1000 / panel, 20);
+      const want = Math.min(limit, panel) * 20;
+      assert.ok(Math.abs(renders - want) <= 2, `limit=${limit} panel=${panel} renders=${renders} want=${want}`);
+    }
+  }
+});
+
+test('reported problem ratios hold under jitter', () => {
+  for (const [limit, panel] of [[120, 144], [144, 165], [90, 120], [144, 240]] as const) {
+    const renders = simulate(limit, 1000 / panel, 20, 1.2);
+    const want = Math.min(limit, panel) * 20;
+    assert.ok(Math.abs(renders - want) <= 3, `limit=${limit} panel=${panel} renders=${renders} want=${want}`);
+  }
+});
+
 test('unlimited renders every tick; a long stall cannot burst catch-up frames', () => {
   const unlimited = new FrameLimiter(0);
   assert.equal([1, 1, 1].every(() => unlimited.shouldRender(8.3)), true);

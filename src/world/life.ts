@@ -243,16 +243,31 @@ export class WorldLife {
     }
   }
 
+  private ridden: GrazerState | null = null;
+  private riddenSpeed = 0;
+
+  /** Main reports the mounted grazer each frame so its gait matches riding speed. */
+  setRidden(animal: GrazerState | null, speed: number): void {
+    this.ridden = animal;
+    this.riddenSpeed = Number.isFinite(speed) && speed > 0 ? speed : 0;
+  }
+
   private animateAnimals(time: number, dt: number, playerPosition: THREE.Vector3): void {
     if (!Number.isFinite(dt) || dt <= 0) return;
     for (const animal of this.animals) {
       const dx = animal.x - playerPosition.x;
       const dz = animal.z - playerPosition.z;
       if (dx * dx + dz * dz > 12100) continue; // beyond 110 m: stay frozen
+      const isRidden = animal === this.ridden;
       const awake = Math.sin(time * 0.23 + animal.phase * 3.1) > 0.05;
-      const targetSpeed = awake ? 0.55 : 0;
-      animal.speed += (targetSpeed - animal.speed) * Math.min(1, dt * 2);
-      animal.heading += Math.sin(time * 0.4 + animal.phase) * 0.25 * dt;
+      if (isRidden) {
+        // Riding: gait speed/strides come from the rider, no wandering drift.
+        animal.speed = this.riddenSpeed;
+      } else {
+        const targetSpeed = awake ? 0.55 : 0;
+        animal.speed += (targetSpeed - animal.speed) * Math.min(1, dt * 2);
+        animal.heading += Math.sin(time * 0.4 + animal.phase) * 0.25 * dt;
+      }
       const homeDx = animal.homeX - animal.x;
       const homeDz = animal.homeZ - animal.z;
       const homeDist = Math.hypot(homeDx, homeDz);
@@ -262,15 +277,17 @@ export class WorldLife {
       const aheadH = this.terrain.heightAt(aheadX, aheadZ);
       const blocked = aheadH < riverSurfaceY(aheadZ) + 1.0 ||
         Math.abs(aheadH - this.terrain.heightAt(animal.x, animal.z)) > 1.6;
-      if (blocked || homeDist > 16) {
+      if (!isRidden && (blocked || homeDist > 16)) {
         const desired = Math.atan2(homeDz, homeDx);
         let delta = desired - animal.heading;
         delta = Math.atan2(Math.sin(delta), Math.cos(delta));
         animal.heading += delta * Math.min(1, dt * (blocked ? 3 : 1.5));
       }
       const moveScale = blocked ? 0.35 : 1;
-      animal.x += Math.cos(animal.heading) * animal.speed * moveScale * dt;
-      animal.z += Math.sin(animal.heading) * animal.speed * moveScale * dt;
+      if (!isRidden) {
+        animal.x += Math.cos(animal.heading) * animal.speed * moveScale * dt;
+        animal.z += Math.sin(animal.heading) * animal.speed * moveScale * dt;
+      }
       const moving = animal.speed > 0.08;
       const bob = moving ? Math.abs(Math.sin(time * 5 + animal.phase * 4)) * 0.045 : 0;
       animal.mesh.position.set(animal.x, this.terrain.heightAt(animal.x, animal.z) + 0.02 + bob, animal.z);
@@ -278,9 +295,11 @@ export class WorldLife {
       animal.mesh.rotation.z = moving
         ? Math.sin(time * 5 + animal.phase * 4) * 0.025
         : Math.sin(time * 0.7 + animal.phase) * 0.055;
-      // Diagonal gait: legs 0+3 swing together, 1+2 opposite.
+      // Diagonal gait: legs 0+3 swing together, 1+2 opposite. Stride rate
+      // scales with actual speed (ridden grazers gallop faster than walkers).
       const gait = moving ? Math.min(1, animal.speed / 0.55) : 0;
-      const stride = time * 7 + animal.phase * 4;
+      const strideFreq = isRidden ? 4.5 + animal.speed * 1.15 : 7;
+      const stride = time * strideFreq + animal.phase * 4;
       for (let i = 0; i < animal.legs.length; i++) {
         const offset = i === 0 || i === 3 ? 0 : Math.PI;
         animal.legs[i].rotation.z = Math.sin(stride + offset) * 0.5 * gait;

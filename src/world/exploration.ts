@@ -321,6 +321,7 @@ export class Exploration {
     metalness: 0,
   });
   private readonly smokeTime = { value: 0 };
+  private readonly smokeLight = { value: new THREE.Color(1, 1, 1) };
   private readonly collectedLootIds: Set<string>;
   private readonly bursts?: CollectBursts;
   private readonly physics?: { world: RAPIER.World; body: RAPIER.RigidBody };
@@ -523,6 +524,20 @@ export class Exploration {
 
   getBoatPosition(): THREE.Vector3 {
     return this.boatPosition.clone();
+  }
+
+  getVendorPosition(): THREE.Vector3 {
+    return this.npcStates[0].position.clone();
+  }
+
+  getForgePosition(): THREE.Vector3 {
+    return this.forgePosition.clone();
+  }
+
+  /** Day/night tint for chimney smoke so it never glows after dark. */
+  setLighting(color: THREE.Color, intensity: number): void {
+    const clamped = Math.min(1.6, Math.max(0.03, intensity));
+    this.smokeLight.value.setRGB(color.r * clamped, color.g * clamped, color.b * clamped);
   }
 
   private addBoxCollider(x: number, y: number, z: number, hx: number, hy: number, hz: number, yaw = 0): void {
@@ -1159,17 +1174,25 @@ export class Exploration {
 
     // Stepping-stone crossing beside the dock: flat-topped pillars with real
     // colliders so the river can be crossed on foot without wading speed.
-    for (let offset = -18; offset <= 18; offset += 3.6) {
+    // The chain spans the FULL open water (half-width 26 m) plus both banks:
+    // end stones rise to meet the bank terrain so each end lands on dry land.
+    for (let offset = -31; offset <= 31; offset += 3.1) {
       const sx = centerX + offset;
       const stoneZ = z + 7;
-      const centerY = riverY - 1.2;
+      const baseY = riverY - 2.4;
+      const endStone = Math.abs(offset) >= 24;
+      const topY = endStone
+        ? Math.max(riverY + 0.35, this.terrain.heightAt(sx, stoneZ) + 0.12)
+        : riverY + 0.35;
+      const height = Math.max(0.8, topY - baseY);
+      const centerY = baseY + height / 2;
       this.addPart(
-        parts, new THREE.CylinderGeometry(1.7, 2.0, 3.2, 10), '#8d8578',
+        parts, new THREE.CylinderGeometry(1.7, 2.0, height, 10), '#8d8578',
         sx, centerY, stoneZ,
       );
       if (this.physics) {
         this.colliders.push(this.physics.world.createCollider(
-          RAPIER.ColliderDesc.cylinder(1.6, 1.7).setTranslation(sx, centerY, stoneZ),
+          RAPIER.ColliderDesc.cylinder(height / 2, 1.6).setTranslation(sx, centerY, stoneZ),
           this.physics.body,
         ));
       }
@@ -1520,7 +1543,7 @@ export class Exploration {
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
       const material = new THREE.ShaderMaterial({
-        uniforms: { uTime: this.smokeTime },
+        uniforms: { uTime: this.smokeTime, uLightColor: this.smokeLight },
         transparent: true,
         depthWrite: false,
         vertexShader: `
@@ -1540,6 +1563,7 @@ export class Exploration {
           }
         `,
         fragmentShader: `
+          uniform vec3 uLightColor;
           varying float vCycle;
           void main() {
             vec2 uv = gl_PointCoord - 0.5;
@@ -1547,7 +1571,9 @@ export class Exploration {
             float alpha = smoothstep(1.0, 0.15, d) * 0.32 * (1.0 - vCycle)
               * (0.35 + 0.65 * smoothstep(0.0, 0.15, vCycle));
             if (alpha < 0.003) discard;
-            gl_FragColor = vec4(vec3(0.82, 0.82, 0.80), alpha);
+            gl_FragColor = vec4(vec3(0.82, 0.82, 0.80) * uLightColor, alpha);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
           }
         `,
       });

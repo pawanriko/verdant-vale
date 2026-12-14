@@ -305,11 +305,21 @@ export class WeatherSystem {
     this.current = this.mode === 'auto' ? this.remap(this.current) : this.remap(this.mode);
   }
 
-  /** Kinds a realm cannot have: no snow in the desert, rain becomes snow up north. */
+  /**
+   * Kinds a realm cannot have: no snow/rain/thunder in the desert, rain
+   * becomes snow up north, and no rain/thunder/snow in the floating isles
+   * (drizzle never falls there by design). Applies to auto AND manual modes.
+   */
   private remap(kind: WeatherKind): WeatherKind {
-    if (this.realm === 'desert' && kind === 'snow') return 'clear';
+    if (this.realm === 'desert') {
+      if (kind === 'thunderstorm') return 'cloudy';
+      if (kind === 'rain' || kind === 'snow') return 'clear';
+    }
     if (this.realm === 'snow' && (kind === 'rain' || kind === 'thunderstorm')) return 'snow';
-    if (this.realm === 'floating' && kind === 'snow') return 'clear';
+    if (this.realm === 'floating') {
+      if (kind === 'rain' || kind === 'thunderstorm') return 'cloudy';
+      if (kind === 'snow') return 'clear';
+    }
     return kind;
   }
 

@@ -781,9 +781,7 @@ async function boot(): Promise<void> {
     if (gameState === 'playing' && input.consumePhoto() && !minimap.fullMapOpen) photo.toggle();
     const interact = input.consumeInteract();
     let interactUsed = false;
-    if (interact && gameState === 'playing' && sideQuests?.raceRunning && exploration.raceRings[0] &&
-      (player.position.x - exploration.raceRings[0].x) ** 2 +
-      (player.position.z - exploration.raceRings[0].z) ** 2 <= 36) {
+    if (interact && gameState === 'playing' && sideQuests?.raceRunning) {
       sideQuests.cancelRace();
       interactUsed = true;
     } else if (interact && gameState === 'playing' && mountedAnimal && !exploration.boating) {
@@ -805,7 +803,11 @@ async function boot(): Promise<void> {
         (px2 - landmark.position.x) ** 2 + (pz2 - landmark.position.z) ** 2 <= 16);
       const boatPos = exploration.getBoatPosition();
       const nearBoat = (px2 - boatPos.x) ** 2 + (pz2 - boatPos.z) ** 2 <= 20.25;
-      const nearInteractable = nearPortal || nearShrine || nearNote || nearLandmark || nearBoat;
+      const vendorPos = exploration.getVendorPosition();
+      const nearVendor = (px2 - vendorPos.x) ** 2 + (pz2 - vendorPos.z) ** 2 <= 30.25;
+      const forgePos = exploration.getForgePosition();
+      const nearForge = (px2 - forgePos.x) ** 2 + (pz2 - forgePos.z) ** 2 <= 30.25;
+      const nearInteractable = nearPortal || nearShrine || nearNote || nearLandmark || nearBoat || nearVendor || nearForge;
       const target = nearInteractable ? null : nearestAnimal();
       if (target) {
         mountedAnimal = target;
@@ -887,6 +889,7 @@ async function boot(): Promise<void> {
     lightDir.copy(sun.position).sub(snappedFocus).normalize();
     river.update(t, fog, sun.color, sun.intensity * 0.45 + hemi.intensity * 0.3, lightDir);
     atmosphere.update(t, player.position);
+    life.setRidden(mountedAnimal, player.horizontalSpeed);
     life.update(t, renderDt, player.position);
     if (mountedAnimal) {
       const animal = mountedAnimal;
@@ -928,6 +931,7 @@ async function boot(): Promise<void> {
     grass.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
     atmosphere.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
     life.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
+    exploration.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
     grass.update(t, player.position, fog);
     splash.update(renderDt);
     bursts.update(t);
