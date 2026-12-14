@@ -1174,16 +1174,35 @@ export class Exploration {
 
     // Stepping-stone crossing beside the dock: flat-topped pillars with real
     // colliders so the river can be crossed on foot without wading speed.
-    // The chain spans the FULL open water (half-width 26 m) plus both banks:
-    // end stones rise to meet the bank terrain so each end lands on dry land.
-    for (let offset = -31; offset <= 31; offset += 3.1) {
-      const sx = centerX + offset;
-      const stoneZ = z + 7;
-      const baseY = riverY - 2.4;
-      const endStone = Math.abs(offset) >= 24;
-      const topY = endStone
-        ? Math.max(riverY + 0.35, this.terrain.heightAt(sx, stoneZ) + 0.12)
-        : riverY + 0.35;
+    // The chain is centred on the river AS IT IS at the stones' z (the
+    // meander shifts the centreline several metres over the dock offset) and
+    // runs bank-to-bank to ±40 m. Desired tops follow the terrain (+0.05 m)
+    // wherever the bank rises above water, but a slope-limit pass caps the
+    // rise between consecutive stones at 0.38 m (inside the 0.42 m autostep),
+    // anchored flat at river level mid-channel — so both ends grade smoothly
+    // into their banks and every step is climbable on foot. Stones are 1 m
+    // apart (merged into the same single draw call), forming a stone
+    // causeway rather than isolated pillars.
+    const stoneZ = z + 7;
+    const stoneCenterX = riverCenterX(stoneZ);
+    const stoneRiverY = riverSurfaceY(stoneZ);
+    const riverTop = stoneRiverY + 0.35;
+    const baseY = stoneRiverY - 2.4;
+    const STEP = 1;
+    const HALF = 40;
+    const count = Math.round((HALF * 2) / STEP) + 1;
+    const desired = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const sx = stoneCenterX - HALF + i * STEP;
+      desired[i] = Math.max(riverTop, this.terrain.heightAt(sx, stoneZ) + 0.05);
+    }
+    const tops = new Float32Array(desired);
+    const mid = Math.floor(count / 2);
+    for (let i = mid + 1; i < count; i++) tops[i] = Math.min(desired[i], tops[i - 1] + 0.38);
+    for (let i = mid - 1; i >= 0; i--) tops[i] = Math.min(desired[i], tops[i + 1] + 0.38);
+    for (let i = 0; i < count; i++) {
+      const sx = stoneCenterX - HALF + i * STEP;
+      const topY = tops[i];
       const height = Math.max(0.8, topY - baseY);
       const centerY = baseY + height / 2;
       this.addPart(
