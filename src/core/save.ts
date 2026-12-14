@@ -38,6 +38,8 @@ export interface Progress {
   raceRings: string[];
   raceBonuses: number;
   waypoint: { x: number; z: number } | null;
+  /** Last playing position (Continue resumes exactly here); null before first play. */
+  position: { x: number; y: number; z: number } | null;
   cosmeticsOwned: string[];
   loot: string[];
 }
@@ -116,7 +118,7 @@ export function decodeProgress(raw: string | null): Progress {
     talents: { swift: 0, wings: 0, deepLight: 0 },
     gear: { windCharm: false, stoneBoots: false, secondWind: false },
     shrines: [], notes: [], discoveries: [], sideQuests: [],
-    raceBest: null, raceRings: [], raceBonuses: 0, waypoint: null, cosmeticsOwned: ['fern'], loot: [],
+    raceBest: null, raceRings: [], raceBonuses: 0, waypoint: null, position: null, cosmeticsOwned: ['fern'], loot: [],
   };
   if (!raw) return fresh;
   try {
@@ -143,6 +145,13 @@ export function decodeProgress(raw: string | null): Progress {
       ? {
         x: Math.min(490, Math.max(-490, value.waypoint.x)),
         z: Math.min(490, Math.max(-490, value.waypoint.z)),
+      } : null;
+    const position = value.position && typeof value.position === 'object' &&
+      Number.isFinite(value.position.x) && Number.isFinite(value.position.y) && Number.isFinite(value.position.z)
+      ? {
+        x: Math.min(490, Math.max(-490, value.position.x)),
+        y: Math.min(220, Math.max(-10, value.position.y)),
+        z: Math.min(490, Math.max(-490, value.position.z)),
       } : null;
     return {
       version: 3, rev: nonNegativeInt(value.rev), tasks, lights, cape,
@@ -172,6 +181,7 @@ export function decodeProgress(raw: string | null): Progress {
       raceRings: idList(value.raceRings),
       raceBonuses: nonNegativeInt(value.raceBonuses, 999),
       waypoint,
+      position,
       cosmeticsOwned: [...new Set(['fern', ...ownedCosmetics])],
       loot: idList(value.loot),
     };

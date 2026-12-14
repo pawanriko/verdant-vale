@@ -561,13 +561,35 @@ async function boot(): Promise<void> {
     if (preferences.paused) { preferences.dialog.close(); return; }
     if (photo.enabled) { photo.setEnabled(false); return; }
     if (minimap.fullMapOpen) { minimap.setOpen(false); return; }
+    // In game: back goes home. On home: ask before leaving the app.
+    if (gameState === 'playing') { showHome(); return; }
+    if (gameState === 'home') { home.showExitConfirm(); return; }
     if (canGoBack) window.history.back();
     else void App.exitApp();
   }).catch(() => { /* browser/WebView without the native bridge */ });
 
   let gameState: 'home' | 'playing' = 'home';
   document.body.classList.add('at-home');
-  const enterGame = () => {
+  let lastSavedPos = progress.position ? { ...progress.position } : null;
+  const persistPosition = () => {
+    const p = player.position;
+    if (lastSavedPos && Math.hypot(p.x - lastSavedPos.x, p.y - lastSavedPos.y, p.z - lastSavedPos.z) < 2) return;
+    lastSavedPos = { x: p.x, y: p.y, z: p.z };
+    progress.position = { ...lastSavedPos };
+    journey.save.persist();
+  };
+  // Curated home backdrop: east-bank overlook across the river toward the
+  // sunset hills, regardless of where the player left off.
+  const goHomeVista = () => {
+    const z = spawn.z;
+    const cx = riverCenterX(z) + 26;
+    player.teleport(cx, terrain.heightAt(cx, z) + 2.2, z);
+    camRig.yaw = 1.0;
+    camRig.pitch = 0.32;
+    camRig.distance = 8;
+    camRig.snap(player.position, world, player.collider);
+  };
+  const enterGameCommon = () => {
     if (gameState === 'playing') return;
     gameState = 'playing';
     document.body.classList.remove('at-home');
@@ -577,20 +599,44 @@ async function boot(): Promise<void> {
     camRig.snap(player.position, world, player.collider);
     input.reset();
   };
+  // Play = fresh start. With saved progress the home screen confirms first;
+  // confirming resets the journey and reloads into a clean spawn.
+  const enterGame = () => {
+    if (gameState === 'playing') return;
+    if (progress.lights.length > 0 || progress.tasks.length > 0 || progress.xp > 0 || progress.position) {
+      journey.resetProgress();
+      location.reload();
+      return;
+    }
+    player.teleport(spawn.x, spawn.y, spawn.z);
+    enterGameCommon();
+  };
+  // Continue = resume exactly at the saved position/realm.
+  const continueGame = () => {
+    if (gameState === 'playing') return;
+    const saved = progress.position;
+    if (saved) player.teleport(saved.x, saved.y, saved.z);
+    else player.teleport(spawn.x, spawn.y, spawn.z);
+    enterGameCommon();
+  };
   const showHome = () => {
     if (gameState === 'home') return;
+    persistPosition();
     gameState = 'home';
     document.body.classList.add('at-home');
     input.reset();
+    goHomeVista();
     skyCycle.setLocked(true);
     skyCycle.setTimeOfDay(0.72);
     home.show();
   };
   const home = new HomeScreen({
     onPlay: enterGame,
+    onContinue: continueGame,
     onSettings: () => preferences.show(),
     onCharacters: () => preferences.show('#character'),
-  }, () => progress.lights.length > 0 || progress.tasks.length > 0 || progress.xp > 0);
+    onExit: () => { void App.exitApp().catch(() => { /* browser/WebView without the native bridge */ }); },
+  }, () => progress.lights.length > 0 || progress.tasks.length > 0 || progress.xp > 0 || progress.position !== null);
   document.querySelector<HTMLButtonElement>('#home-button')?.addEventListener('click', event => {
     (event.currentTarget as HTMLElement).blur();
     showHome();
@@ -670,6 +716,7 @@ async function boot(): Promise<void> {
   window.clearInterval(tipTimer);
   loader.style.opacity = '0';
   window.setTimeout(() => loader.remove(), 600);
+  goHomeVista();
   skyCycle.setLocked(true);
   skyCycle.setTimeOfDay(0.72);
   home.show();
@@ -701,6 +748,7 @@ async function boot(): Promise<void> {
     document.body.classList.remove('ui-idle');
   });
   let lastCamYaw = camRig.yaw;
+  let positionTimer = 0;
   let secondWindUsed = false;
   let wasGrounded = true;
   let prevVerticalSpeed = 0;
@@ -842,7 +890,7 @@ async function boot(): Promise<void> {
         journey.showMessage('Riding — Shift to hurry. Space leaps off into a glide.');
       }
     }
-    const explorationResult = exploration.update(t, renderDt, player, gameState === 'playing' ? input.moveAxis() : { x: 0, y: 0 }, gameState === 'playing' && interact && !interactUsed);
+    const explorationResult = exploration.update(t, renderDt, player, gameState === 'playing' ? input.moveAxis() : { x: 0, y: 0 }, gameState === 'playing' && interact && !interactUsed, gameState === 'playing');
     interactUsed ||= explorationResult.consumed;
     if (explorationResult.seat && gameState === 'playing') {
       player.teleport(explorationResult.seat.x, explorationResult.seat.y, explorationResult.seat.z);
@@ -992,6 +1040,11 @@ async function boot(): Promise<void> {
         ? 'Rising' : player.flightMode === 'glide'
           ? touchMode ? 'Gliding · tap Jump / Flight to rise' : 'Gliding · tap Space to rise'
           : touchMode ? 'Hold Jump / Flight to spread your cape' : 'Hold Space to spread your cape';
+
+    if (gameState === 'playing') {
+      positionTimer += renderDt;
+      if (positionTimer >= 2.5) { positionTimer = 0; persistPosition(); }
+    }
 
     post.render(scene, camera);
 

@@ -572,6 +572,9 @@ export class Exploration {
     player: { position: THREE.Vector3 },
     moveAxis: { x: number; y: number },
     interact: boolean,
+    /** False at the home screen: ambient animation runs, but loot pickups and
+     * discovery triggers never fire while the player is on the title screen. */
+    triggersEnabled = true,
   ): { consumed: boolean; seat?: THREE.Vector3 } {
     const px = player.position.x;
     const py = player.position.y;
@@ -593,7 +596,7 @@ export class Exploration {
       st.mesh.rotation.y = time * 1.6 + st.phase;
       const dx = px - st.mesh.position.x;
       const dz = pz - st.mesh.position.z;
-      if (dx * dx + dz * dz < 4.84 && Math.abs(py - st.mesh.position.y) <= 3) {
+      if (triggersEnabled && dx * dx + dz * dz < 4.84 && Math.abs(py - st.mesh.position.y) <= 3) {
         st.collected = true;
         this.collectedLootIds.add(st.id);
         st.mesh.visible = false;
@@ -624,8 +627,8 @@ export class Exploration {
 
     this.smokeTime.value = time;
 
-    // First-time discoveries.
-    {
+    // First-time discoveries (never while the home screen is up).
+    if (triggersEnabled) {
       const vdx = px - this.villagePosition.x;
       const vdz = pz - this.villagePosition.z;
       if (vdx * vdx + vdz * vdz < 100 && Math.abs(py - this.villagePosition.y) <= 6) this.discover('village');

@@ -1,9 +1,14 @@
 import './home-screen.css';
 
 export interface HomeHooks {
+  /** Play = start fresh (main confirms/resets when progress exists). */
   onPlay(): void;
+  /** Continue = resume exactly at the saved position/realm. */
+  onContinue(): void;
   onSettings(): void;
   onCharacters(): void;
+  /** Hardware back on home asks first; Exit confirms leaving the app. */
+  onExit?(): void;
 }
 
 /**
@@ -14,6 +19,8 @@ export class HomeScreen {
   readonly root = document.createElement('div');
   private readonly continueButton: HTMLButtonElement;
   private readonly creditsPanel: HTMLElement;
+  private freshPanel!: HTMLElement;
+  private exitPanel!: HTMLElement;
   private hideTimer: number | undefined;
 
   constructor(hooks: HomeHooks, hasProgress: () => boolean) {
@@ -30,6 +37,18 @@ export class HomeScreen {
           <button type="button" id="home-settings" class="home-btn">Settings</button>
           <button type="button" id="home-characters" class="home-btn">Characters</button>
           <button type="button" id="home-credits" class="home-btn">Credits</button>
+        </div>
+        <div class="home-credits" id="home-fresh-panel" hidden>
+          <h2>Start fresh?</h2>
+          <p>Play begins a new journey and erases the progress saved on this device (gardens, light, sunshards and unlocks). Continue keeps everything exactly as you left it.</p>
+          <button type="button" id="home-fresh-begin" class="home-btn home-btn-primary">Begin fresh</button>
+          <button type="button" id="home-fresh-keep" class="home-btn">Keep playing</button>
+        </div>
+        <div class="home-credits" id="home-exit-panel" hidden>
+          <h2>Leave Verdant Vale?</h2>
+          <p>Your place is saved — Continue will bring you right back here.</p>
+          <button type="button" id="home-exit-yes" class="home-btn home-btn-primary">Exit</button>
+          <button type="button" id="home-exit-stay" class="home-btn">Stay</button>
         </div>
         <div class="home-credits" id="home-credits-panel" hidden>
           <h2>Credits</h2>
@@ -49,13 +68,24 @@ export class HomeScreen {
         action();
       });
     };
+    const freshPanel = q('#home-fresh-panel');
     const play = () => { this.hide(); hooks.onPlay(); };
-    wire('#home-play', play);
-    wire('#home-continue', play);
+    const resume = () => { this.hide(); hooks.onContinue(); };
+    wire('#home-play', () => {
+      if (this.hasProgress()) { freshPanel.hidden = false; }
+      else play();
+    });
+    wire('#home-fresh-begin', play);
+    wire('#home-fresh-keep', () => { freshPanel.hidden = true; });
+    wire('#home-continue', resume);
     wire('#home-settings', () => hooks.onSettings());
     wire('#home-characters', () => hooks.onCharacters());
     wire('#home-credits', () => { this.creditsPanel.hidden = false; });
     wire('#home-credits-close', () => { this.creditsPanel.hidden = true; });
+    wire('#home-exit-stay', () => { q('#home-exit-panel').hidden = true; });
+    wire('#home-exit-yes', () => hooks.onExit?.());
+    this.exitPanel = q('#home-exit-panel');
+    this.freshPanel = freshPanel;
     this.hasProgress = hasProgress;
   }
 
@@ -63,9 +93,18 @@ export class HomeScreen {
 
   get visible(): boolean { return !this.root.hidden; }
 
+  /** Hardware back on the home screen asks before leaving the app. */
+  showExitConfirm(): void {
+    this.freshPanel.hidden = true;
+    this.creditsPanel.hidden = true;
+    this.exitPanel.hidden = false;
+  }
+
   show(): void {
     this.continueButton.hidden = !this.hasProgress();
     this.creditsPanel.hidden = true;
+    this.freshPanel.hidden = true;
+    this.exitPanel.hidden = true;
     if (this.hideTimer) window.clearTimeout(this.hideTimer);
     this.root.hidden = false;
     requestAnimationFrame(() => this.root.classList.add('visible'));

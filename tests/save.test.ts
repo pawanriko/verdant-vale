@@ -10,7 +10,7 @@ const fresh = {
   talents: { swift: 0, wings: 0, deepLight: 0 },
   gear: { windCharm: false, stoneBoots: false, secondWind: false },
   shrines: [], notes: [], discoveries: [], sideQuests: [],
-  raceBest: null, raceRings: [], raceBonuses: 0, waypoint: null, cosmeticsOwned: ['fern'], loot: [],
+  raceBest: null, raceRings: [], raceBonuses: 0, waypoint: null, position: null, cosmeticsOwned: ['fern'], loot: [],
 };
 
 test('corrupt or future save falls back without throwing', () => {
@@ -99,7 +99,7 @@ test('progression fields are clamped and comet cape requires ownership', () => {
     talents: { swift: 9, wings: 2, deepLight: -1 },
     gear: { windCharm: true },
     shrines: ['shrine-1', 'bad id', 'shrine-1'], notes: ['note-1'],
-    raceBest: 42.5, waypoint: { x: 9999, z: -9999 }, cosmeticsOwned: ['comet', 'nope'],
+    raceBest: 42.5, waypoint: { x: 9999, z: -9999 }, position: { x: 9999, y: 9999, z: -9999 }, cosmeticsOwned: ['comet', 'nope'],
   }));
   assert.equal(decoded.xp, 0);
   assert.equal(decoded.currency, 120);
@@ -109,6 +109,8 @@ test('progression fields are clamped and comet cape requires ownership', () => {
   assert.deepEqual(decoded.shrines, ['shrine-1']);
   assert.equal(decoded.raceBest, 42.5);
   assert.deepEqual(decoded.waypoint, { x: 490, z: -490 });
+  assert.deepEqual(decoded.position, { x: 490, y: 220, z: -490 });
+  assert.equal(decodeProgress(JSON.stringify({ version: 3, position: { x: 'east', y: 1, z: 2 } })).position, null);
   assert.equal(decoded.cape, 'comet');
   const unowned = decodeProgress(JSON.stringify({ version: 3, lights: [], tasks: [], cape: 'comet' }));
   assert.equal(unowned.cape, 'fern');

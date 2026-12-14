@@ -158,6 +158,7 @@ export class Journey {
     this.save.progress.raceRings = [];
     this.save.progress.raceBonuses = 0;
     this.save.progress.waypoint = null;
+    this.save.progress.position = null;
     this.save.progress.cosmeticsOwned = ['fern'];
     this.save.progress.loot = [];
     this.guiding = false;
