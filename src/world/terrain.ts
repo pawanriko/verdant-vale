@@ -10,6 +10,10 @@ export interface TerrainOptions {
   /** Number of grid cells per axis. Vertex grid is resolution + 1. */
   resolution?: number;
   seed?: number;
+  /** Optional streamed ground detail texture (falls back to procedural). */
+  detailTexture?: THREE.Texture | null;
+  /** Optional streamed rock/roughness detail texture (falls back to procedural). */
+  rockTexture?: THREE.Texture | null;
 }
 
 /**
@@ -30,11 +34,18 @@ export class Terrain {
 
   private readonly noise: Noise2D;
 
+  private readonly detailTexture: THREE.Texture;
+  private readonly rockTexture: THREE.Texture;
+
   constructor(options: TerrainOptions = {}) {
     this.size = options.size ?? 1000;
     this.resolution = options.resolution ?? 256;
     this.cellSize = this.size / this.resolution;
     this.noise = new Noise2D(options.seed ?? 20261313);
+    this.detailTexture = options.detailTexture ?? makeGroundDetailTexture();
+    this.rockTexture = options.rockTexture ?? options.detailTexture ?? makeGroundDetailTexture(512, 7331);
+    this.detailTexture.wrapS = this.detailTexture.wrapT = THREE.RepeatWrapping;
+    this.rockTexture.wrapS = this.rockTexture.wrapT = THREE.RepeatWrapping;
     this.heights = this.sampleGrid();
     const source = this.buildMesh();
     this.mesh = this.buildChunks(source);
@@ -291,14 +302,15 @@ export class Terrain {
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.computeBoundingSphere();
 
-    const detail = makeGroundDetailTexture();
+    const detail = this.detailTexture;
     const material = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: detail,
       bumpMap: detail,
-      bumpScale: 0.5,
-      roughness: 0.96,
-      metalness: 0,
+      bumpScale: 0.55,
+      roughnessMap: this.rockTexture,
+      roughness: 0.98,
+      metalness: 0.02,
     });
 
     const mesh = new THREE.Mesh(geometry, material);

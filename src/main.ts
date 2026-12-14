@@ -29,6 +29,8 @@ import { Exploration } from './world/exploration.ts';
 import { SideQuests } from './tasks/side-quests.ts';
 import { PhotoMode } from './ui/photo-mode.ts';
 import { HomeScreen } from './ui/home-screen.ts';
+import { AssetLoader } from './world/asset-loader.ts';
+import { ASSET_MANIFEST, AMBIENT_ASSET_IDS, CRITICAL_ASSET_IDS } from './world/asset-manifest.ts';
 import { App } from '@capacitor/app';
 import './style.css';
 
@@ -126,10 +128,39 @@ async function boot(): Promise<void> {
   scene.add(sun.target);
   const skyCycle = new SkyCycle(scene, sun, hemi, scene.fog as THREE.Fog);
 
+  // --- Realism foundation: streamed assets (real progress, non-blocking optional) ---
+  setProgress(18, 'Loading realism assets...');
+  await paint();
+  const assets = new AssetLoader(ASSET_MANIFEST, renderer);
+  await assets.loadGroup(CRITICAL_ASSET_IDS, (p) => {
+    const pct = 18 + Math.round(p.percent * 18);
+    setProgress(pct, `Loading ${p.label}...`);
+  });
+  const groundDetail = assets.getTexture('ground-detail');
+  const rockDetail = assets.getTexture('rock-detail');
+  const skyEnvTex = assets.getTexture('sky-env');
+  if (skyEnvTex) {
+    skyEnvTex.mapping = THREE.EquirectangularReflectionMapping;
+    skyEnvTex.colorSpace = THREE.SRGBColorSpace;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const env = pmrem.fromEquirectangular(skyEnvTex).texture;
+    scene.environment = env;
+    scene.environmentIntensity = 0.28;
+    pmrem.dispose();
+  }
+  // Stream non-critical ambience in the background (does not block first playable frame).
+  void assets.loadGroup(AMBIENT_ASSET_IDS, (p) => {
+    // Only nudge the bar during boot; after boot this is silent.
+    if (document.querySelector('#loader')) {
+      const pct = 92 + Math.round(p.percent * 4);
+      setProgress(pct, `Streaming ${p.label}...`);
+    }
+  });
+
   // --- Terrain ------------------------------------------------------------
   setProgress(38, 'Sculpting terrain...');
   await paint();
-  const terrain = new Terrain({ size: 1000, resolution: 256, seed: 20261313 });
+  const terrain = new Terrain({ size: 1000, resolution: 256, seed: 20261313, detailTexture: groundDetail, rockTexture: rockDetail });
   scene.add(terrain.mesh);
 
   const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());

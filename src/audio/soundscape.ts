@@ -6,6 +6,7 @@ export class Soundscape {
   private music?: GainNode;
   private effects?: GainNode;
   private wind?: GainNode;
+  private ambient?: GainNode;
   private nextNote = 0;
   private note = 0;
   volume = .55;
@@ -17,6 +18,7 @@ export class Soundscape {
   musicEnabled = true;
   private noiseBuffer?: AudioBuffer;
   private paused = false;
+  private ambientLoops = new Map<string, { source: AudioBufferSourceNode; gain: GainNode }>();
 
   constructor() {
     const unlock = () => { void this.start(); };
@@ -46,6 +48,9 @@ export class Soundscape {
         this.wind = ctx.createGain();
         this.wind.gain.value = .025;
         this.wind.connect(this.master);
+        this.ambient = ctx.createGain();
+        this.ambient.gain.value = .35;
+        this.ambient.connect(this.master);
         const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
         this.noiseBuffer = buffer;
         const data = buffer.getChannelData(0);
@@ -137,6 +142,41 @@ export class Soundscape {
     const notes = event === 'light' ? [659.25] : event === 'bell' ? [196, 392, 587.33] : [392, 493.88, 587.33];
     notes.forEach((frequency, i) => this.tone(frequency, event === 'bell' ? 4 : 1.6, .12, this.effects!, 'sine', i * .12));
   }
+  /** Attach a decoded streamed ambient loop (real audio asset) without blocking boot. */
+  setAmbientLoop(id: string, buffer: AudioBuffer | null, level: number): void {
+    if (!buffer) return;
+    const ctx = this.context;
+    if (!ctx || !this.ambient) {
+      // Context may not exist yet (gesture-gated). Retry once after first unlock.
+      const retry = () => { window.removeEventListener('pointerdown', retry); window.removeEventListener('keydown', retry); this.setAmbientLoop(id, buffer, level); };
+      window.addEventListener('pointerdown', retry);
+      window.addEventListener('keydown', retry);
+      return;
+    }
+    const existing = this.ambientLoops.get(id);
+    if (existing) { try { existing.source.stop(); } catch { /* noop */ } existing.source.disconnect(); existing.gain.disconnect(); }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = level;
+    source.connect(gain).connect(this.ambient);
+    source.start();
+    this.ambientLoops.set(id, { source, gain });
+  }
+
+  /** Blend ambient layers by current realm/weather (called from frame/update logic). */
+  updateAmbience(nearWater: boolean, rainIntensity: number, realm: 'valley' | 'snow' | 'desert' | 'floating'): void {
+    const ctx = this.context;
+    if (!ctx) return;
+    const wind = this.ambientLoops.get('wind-loop');
+    const water = this.ambientLoops.get('water-loop');
+    const windTarget = (realm === 'desert' ? 0.22 : realm === 'snow' ? 0.18 : 0.14) + rainIntensity * 0.08;
+    const waterTarget = nearWater ? (realm === 'snow' ? 0.08 : 0.22) : 0.0;
+    if (wind) wind.gain.gain.setTargetAtTime(windTarget * this.windVolume, ctx.currentTime, 0.8);
+    if (water) water.gain.gain.setTargetAtTime(waterTarget * this.windVolume, ctx.currentTime, 0.6);
+  }
+
   private tone(frequency: number, duration: number, level: number, bus: GainNode, type: OscillatorType, delay = 0): void {
     const ctx = this.context!;
     const oscillator = ctx.createOscillator(), gain = ctx.createGain();
