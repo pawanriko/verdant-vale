@@ -62,6 +62,9 @@ async function boot(): Promise<void> {
     tipIndex = (tipIndex + 1) % LOADING_TIPS.length;
     loaderTip.textContent = LOADING_TIPS[tipIndex];
   }, 2600);
+  // Yield to the browser between boot stages so the progress bar and tips
+  // actually paint (rAF + a macrotask turn flushes the frame and timers).
+  const paint = () => new Promise<void>(resolve => requestAnimationFrame(() => window.setTimeout(resolve, 0)));
   const energy = document.querySelector<HTMLMeterElement>('#cape-energy')!;
   const flightLabel = document.querySelector<HTMLElement>('#flight-label')!;
   const preferenceStore = new PreferenceStore();
@@ -73,6 +76,7 @@ async function boot(): Promise<void> {
 
   // --- Physics ------------------------------------------------------------
   setProgress(12, 'Starting physics...');
+  await paint();
   await RAPIER.init();
 
   const world = new RAPIER.World({ x: 0, y: -26, z: 0 });
@@ -124,6 +128,7 @@ async function boot(): Promise<void> {
 
   // --- Terrain ------------------------------------------------------------
   setProgress(38, 'Sculpting terrain...');
+  await paint();
   const terrain = new Terrain({ size: 1000, resolution: 256, seed: 20261313 });
   scene.add(terrain.mesh);
 
@@ -132,11 +137,13 @@ async function boot(): Promise<void> {
 
   // --- World dressing ------------------------------------------------------
   setProgress(52, 'Carving the river...');
+  await paint();
   const river = new River(terrain.size);
   scene.add(river.mesh);
   river.update(0, scene.fog as THREE.Fog);
 
   setProgress(68, 'Planting the valley...');
+  await paint();
   const vegetation = new Vegetation(terrain, world, { density: 1 });
   scene.add(vegetation.group);
   const terrainMaterial = (terrain.mesh.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
@@ -152,6 +159,7 @@ async function boot(): Promise<void> {
   };
 
   setProgress(80, 'Growing grass...');
+  await paint();
   let grassTier: 'low' | 'high' | 'ultra' = prefs.quality === 'balanced' ? 'low' : prefs.quality === 'ultra' ? 'ultra' : 'high';
   let grass = new GrassField(terrain, {
     quality: grassTier,
@@ -168,6 +176,7 @@ async function boot(): Promise<void> {
 
   // --- Player -------------------------------------------------------------
   setProgress(92, 'Placing the traveller...');
+  await paint();
   const spawn = terrain.findSpawn();
   spawn.y += 1.1;
 
@@ -295,6 +304,7 @@ async function boot(): Promise<void> {
     toast: text => journey.showMessage(text),
     award,
   });
+  await paint();
   journey.onEvent = event => {
     sound.play(event);
     if (event === 'light') { award(10, 0); sideQuests?.onLight(); }
@@ -365,6 +375,7 @@ async function boot(): Promise<void> {
     },
   });
   const minimap = new Minimap(terrain);
+  await paint();
   const spiritMarker: MapMarker = {
     x: journey.spiritPosition.x, z: journey.spiritPosition.z,
     label: 'Seed spirit', color: '#ffe9a8', active: false,
