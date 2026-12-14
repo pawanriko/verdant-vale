@@ -296,6 +296,11 @@ export class Minimap {
     withGrid: boolean,
   ): void {
     const world = this.terrainSize;
+    const smooth = (edge0: number, edge1: number, x: number) => {
+      const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    };
+    const mix = (a: number, b: number, t: number) => a + (b - a) * t;
     for (let py = 0; py < size; py += step) {
       const wz = (py / size - 0.5) * world;
       const riverX = riverCenterX(wz);
@@ -304,13 +309,32 @@ export class Minimap {
         const wx = (px / size - 0.5) * world;
         const h = terrain.heightAt(wx, wz);
         let hue = 112;
-        let sat = 22;
+        let sat = 24;
         let light = 24 + Math.max(0, h) * 0.28;
         if (h > 115) { hue = 205; sat = 10; light = Math.max(light, 58); }
-        else if (h > 78) { hue = 95; sat = 14; }
+        else if (h > 78) { hue = 95; sat = 14; light = 28 + h * 0.2; }
         else if (h < waterY + 2 && Math.abs(wx - riverX) < 60) { hue = 42; sat = 28; light = 42; }
-        light = Math.min(70, Math.max(16, light));
-        ctx.fillStyle = `hsl(${hue} ${sat}% ${light}%)`;
+
+        // Realm colour-coding: desert sand, snow blue-white, floating teal.
+        const desert = smooth(210, 95, Math.hypot(wx - 220, wz - 220));
+        const snowRealm = smooth(210, 95, Math.hypot(wx + 215, wz + 215));
+        const floatingRealm = smooth(170, 70, Math.hypot(wx - 230, wz + 230));
+        const riverKeep = (1 - smooth(18, 52, Math.abs(wx - riverX))) * (1 - smooth(waterY + 0.5, waterY + 4, h));
+        if (desert > 0) {
+          const t = desert * (1 - riverKeep);
+          hue = mix(hue, 38, t); sat = mix(sat, 40, t); light = mix(light, 54 + Math.max(0, h) * 0.14, t);
+        }
+        if (snowRealm > 0) {
+          const t = snowRealm * (1 - riverKeep * 0.55);
+          hue = mix(hue, 196, t); sat = mix(sat, 12, t); light = mix(light, 56 + Math.max(0, h) * 0.18, t);
+        }
+        if (floatingRealm > 0) {
+          const t = floatingRealm * 0.7;
+          hue = mix(hue, 165, t); sat = mix(sat, 22, t); light = mix(light, 42 + Math.max(0, h) * 0.15, t);
+        }
+
+        light = Math.min(74, Math.max(16, light));
+        ctx.fillStyle = `hsl(${hue.toFixed(0)} ${sat.toFixed(0)}% ${light.toFixed(0)}%)`;
         ctx.fillRect(px, py, step, step);
       }
     }

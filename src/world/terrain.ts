@@ -321,6 +321,13 @@ export class Terrain {
     const forest = new THREE.Color('#668569');
     const rock = new THREE.Color('#92918b');
     const snow = new THREE.Color('#eef2f5');
+    // Desert biome palette (warm, no green hills beyond dunes).
+    const duneSand = new THREE.Color('#e2c38a');
+    const duneRock = new THREE.Color('#c89a62');
+    const duneShadow = new THREE.Color('#b8895a');
+    // Snow realm palette (cool, readable, not washed out).
+    const frostGrass = new THREE.Color('#9fb7b4');
+    const frostRock = new THREE.Color('#9aa3ad');
 
     const out = new THREE.Color();
     const tmp = new THREE.Color();
@@ -335,6 +342,10 @@ export class Terrain {
         const z = iz * this.cellSize - this.size * 0.5;
         const waterY = riverSurfaceY(z);
         const toRiver = Math.abs(x - riverCenterX(z));
+        // Realm influence fields (visual only; physics heightfield unchanged).
+        const desert = smoothstep(210, 95, Math.hypot(x - 220, z - 220));
+        const snowRealm = smoothstep(210, 95, Math.hypot(x + 215, z + 215));
+        const floatingRealm = smoothstep(170, 70, Math.hypot(x - 230, z + 230));
 
         if (h < waterY - 0.35 && toRiver < 46) out.copy(silt);
         else if (h < waterY + 1.2 && toRiver < 52) out.copy(sand);
@@ -348,6 +359,29 @@ export class Terrain {
         if (h > waterY + 1.2 && toRiver < 70) {
           tmp.copy(grass).lerp(forest, 0.25);
           out.lerp(tmp, 1 - smoothstep(30, 70, toRiver));
+        }
+
+        // Desert: replace green with sun-baked sand/rock (keep riverbank only).
+        if (desert > 0) {
+          const arid = tmp.copy(duneSand).lerp(duneRock, smoothstep(35, 120, h));
+          arid.lerp(duneShadow, smoothstep(0.35, 0.75, steep) * 0.45);
+          // Keep a narrow fertile strip by the actual water; everything else dries out.
+          const riverKeep = (1 - smoothstep(18, 48, toRiver)) * (1 - smoothstep(waterY + 0.5, waterY + 4, h));
+          out.lerp(arid, desert * (1 - riverKeep));
+        }
+
+        // Snow realm: cool the ground so it belongs to Frostmere.
+        if (snowRealm > 0) {
+          const frosty = tmp.copy(frostGrass).lerp(frostRock, smoothstep(40, 90, h));
+          frosty.lerp(snow, smoothstep(70, 125, h));
+          const riverKeep = (1 - smoothstep(14, 40, toRiver)) * (1 - smoothstep(waterY + 0.5, waterY + 4, h));
+          out.lerp(frosty, snowRealm * (1 - riverKeep * 0.6));
+        }
+
+        // Floating realm foothills: muted teal stone/grass, distinct on map.
+        if (floatingRealm > 0) {
+          const isle = tmp.set('#8fae95').lerp(rock, smoothstep(60, 120, h));
+          out.lerp(isle, floatingRealm * 0.55);
         }
 
         // Steep faces turn to bare rock regardless of altitude.

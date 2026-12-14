@@ -364,7 +364,7 @@ export class SkyCycle {
     this.sun.color.copy(sunColor).lerp(this.realmMoon, nightBlend);
 
     const cloudDim = 1 - cloud * 0.62;
-    const precipDim = 1 - precip * 0.22;
+    const precipDim = 1 - precip * 0.38;
     const dayIntensity = realm.sunIntensity * Math.pow(day, 0.9) * cloudDim * precipDim;
     const moonIntensity = realm.sunIntensity * 0.3 * night * (1 - cloud * 0.45);
     this.sun.intensity = dayIntensity + moonIntensity + lightning * 0.45 * (0.3 + cloud * 0.7);
@@ -408,6 +408,9 @@ export class SkyCycle {
     fogNear *= 1 - 0.1 * night;
     fogFar *= 1 - 0.18 * night;
     if (fogFar < fogNear + 10) fogFar = fogNear + 10;
+    // Rain/fog should visibly close in.
+    fogNear *= 1 - precip * 0.22;
+    fogFar *= 1 - precip * 0.28;
     this.fog.near = Math.max(2, fogNear);
     this.fog.far = fogFar;
 

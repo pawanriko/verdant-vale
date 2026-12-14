@@ -266,8 +266,8 @@ export class WeatherSystem {
           vec3 viewDir = normalize(cameraPosition - p);
           vec3 down = normalize(vec3(windDir.x * uWind * 0.55, -1.0, windDir.y * uWind * 0.55));
           vec3 right = normalize(cross(down, viewDir));
-          float len = mix(0.55, 1.15, aSeed.x);
-          float wid = 0.016 + aSeed.z * 0.012;
+          float len = mix(0.7, 1.35, aSeed.x);
+          float wid = 0.022 + aSeed.z * 0.016;
           vec3 world = p + right * (position.x * wid) + down * (position.y * len);
           gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
         }
@@ -281,7 +281,7 @@ export class WeatherSystem {
         void main() {
           float edge = smoothstep(0.0, 0.35, vUvR.x) * smoothstep(1.0, 0.65, vUvR.x);
           float ends = smoothstep(0.0, 0.25, vUvR.y) * smoothstep(1.0, 0.75, vUvR.y);
-          float alpha = edge * ends * vFadeR * uPrecipitation * (1.0 - uSnow) * 0.55;
+          float alpha = edge * ends * vFadeR * uPrecipitation * (1.0 - uSnow) * 0.78;
           if (alpha < 0.004) discard;
           vec3 color = vec3(0.62, 0.72, 0.85) + uLightning * vec3(0.3, 0.35, 0.5);
           gl_FragColor = vec4(color, alpha);

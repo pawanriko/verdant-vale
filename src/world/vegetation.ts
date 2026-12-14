@@ -97,6 +97,18 @@ export class Vegetation {
 
       const toRiver = Math.abs(x - riverCenterX(z));
       const inWater = h < riverSurfaceY(z) + 0.4;
+      // Realm biome exclusion: desert is arid (only a few rocks), snow realm sparse.
+      const desert = Math.hypot(x - 220, z - 220) < 165;
+      const snowRealm = Math.hypot(x + 215, z + 215) < 165;
+      if (desert) {
+        if (!inWater && slope > 0.9 && rand() < 0.12) this.add('rock', x, h, z, rand, 0.6, 2.4);
+        continue;
+      }
+      if (snowRealm) {
+        if (!inWater && h < 95 && rand() < 0.08) this.add('pine', x, h, z, rand, 0.7, 1.2);
+        else if (!inWater && rand() < 0.04) this.add('rock', x, h, z, rand, 0.5, 1.8);
+        continue;
+      }
 
       // Forest patchiness: low-frequency noise gates tree density so the world
       // has groves and clearings instead of an even carpet.
