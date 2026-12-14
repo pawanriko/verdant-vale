@@ -24,6 +24,7 @@
 .home-logo {
   width: min(210px, 42vw);
   height: auto;
+  border-radius: 14%;
   filter: drop-shadow(0 0 26px rgba(255, 201, 107, 0.45));
 }
 .home-title {

@@ -111,6 +111,7 @@ body.locked #hint {
   width: min(170px, 38vw);
   height: auto;
   margin-bottom: 6px;
+  border-radius: 14%;
   animation: glowPulse 2.2s ease-in-out infinite;
 }
 @keyframes glowPulse {

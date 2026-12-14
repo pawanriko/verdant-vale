@@ -21,7 +21,7 @@ export class HomeScreen {
     this.root.hidden = true;
     this.root.innerHTML = `
       <div class="home-inner">
-        <img class="home-logo" src="/logo.svg" alt="Verdant Vale emblem">
+        <img class="home-logo" src="/logo-512.png" alt="Verdant Vale emblem">
         <h1 class="home-title">VERDANT VALE</h1>
         <p class="home-tagline">A quiet journey on borrowed winds</p>
         <div class="home-buttons">
