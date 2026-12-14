@@ -313,7 +313,15 @@ async function boot(): Promise<void> {
   };
 
   const camRig = new ThirdPersonCamera(camera);
-  camRig.yaw = Math.PI * 0.15;
+  // Face spawn toward the first landmark so the opening steps have purpose.
+  const firstGoal = journey.landmarks[0]?.position;
+  if (firstGoal) {
+    player.faceToward(firstGoal.x, firstGoal.z);
+    camRig.yaw = Math.atan2(-(firstGoal.x - spawn.x), -(firstGoal.z - spawn.z));
+  } else {
+    camRig.yaw = Math.PI * 0.15;
+  }
+  camRig.pitch = 0.28;
   camRig.snap(spawn, world, player.collider);
 
   const realms = new RealmPortals(scene, terrain, world, groundBody);
@@ -609,6 +617,12 @@ async function boot(): Promise<void> {
       return;
     }
     player.teleport(spawn.x, spawn.y, spawn.z);
+    const firstGoal = journey.landmarks[0]?.position;
+    if (firstGoal) {
+      player.faceToward(firstGoal.x, firstGoal.z);
+      camRig.yaw = Math.atan2(-(firstGoal.x - spawn.x), -(firstGoal.z - spawn.z));
+      camRig.pitch = 0.28;
+    }
     enterGameCommon();
   };
   // Continue = resume exactly at the saved position/realm.

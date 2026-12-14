@@ -222,9 +222,18 @@ export class Terrain {
       const h = this.heightAt(x, z);
       if (h < riverSurfaceY(z) + 2) continue; // stay out of the river bed
 
-      const slope =
-        Math.abs(this.heightAt(x + 4, z) - h) + Math.abs(this.heightAt(x, z + 4) - h);
-      const score = -slope * 3 - Math.abs(h - 22) * 0.02;
+      // Sample local slope in 8 directions so the first steps feel stable.
+      let slope = 0;
+      let maxStep = 0;
+      for (let d = 0; d < 8; d++) {
+        const a = (d / 8) * Math.PI * 2;
+        const nx = x + Math.cos(a) * 3;
+        const nz = z + Math.sin(a) * 3;
+        const dh = Math.abs(this.heightAt(nx, nz) - h);
+        slope += dh;
+        if (dh > maxStep) maxStep = dh;
+      }
+      const score = -slope * 0.8 - maxStep * 2.2 - Math.abs(h - 14) * 0.015;
       if (score > bestScore) {
         bestScore = score;
         best.set(x, h, z);

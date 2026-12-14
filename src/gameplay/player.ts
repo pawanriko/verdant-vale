@@ -273,6 +273,15 @@ export class Player {
     return Math.hypot(this.velocity.x, this.velocity.z);
   }
 
+  /** Orient the traveller (and facing state) toward a world point. */
+  faceToward(x: number, z: number): void {
+    const dx = x - this.currPosition.x;
+    const dz = z - this.currPosition.z;
+    if (Math.hypot(dx, dz) < 0.01) return;
+    this.facing = Math.atan2(-dx, -dz);
+    this.mesh.rotation.y = this.facing;
+  }
+
   teleport(x: number, y: number, z: number): void {
     if (![x, y, z].every(Number.isFinite)) return;
     x = clamp(x, -this.tuning.worldBoundary, this.tuning.worldBoundary);
