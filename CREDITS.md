@@ -14,13 +14,24 @@ No Sky: Children of the Light assets, names, music, or story are used.
 - `public/assets/textures/ground-detail.png` — procedurally generated ground detail texture (original).
 - `public/assets/textures/rock-detail.png` — procedurally generated rock detail texture (original).
 - `public/assets/env/sky-env.png` — procedurally generated sky environment map source (original).
+- `public/assets/env/sky.hdr` — original Radiance HDR sky gradient, loaded and used as the PMREM environment (original).
+- `public/assets/models/stone-lantern.glb` — original stone-lantern prop mesh (glTF binary, generated for this project).
 - `public/assets/audio/wind-loop.wav` — procedurally generated wind loop (original).
 - `public/assets/audio/water-loop.wav` — procedurally generated water ambience loop (original).
+- Texture-authoring reference: Material Maker (MIT) workflow for future PBR detail-map exports (see `docs/PART2-FIT.md`).
 
 ## Runtime libraries / loaders (not bundled as game art assets)
 - Three.js (MIT) — rendering, GLTFLoader/RGBELoader/KTX2Loader infrastructure.
+- simplex-noise (MIT) — seeded simplex noise behind `Noise2D` (fast-noise-lite substitute; see `docs/PART2-FIT.md`).
+- meshoptimizer (MIT) — `MeshoptDecoder` for gltfpack-compressed glTF (`EXT_meshopt_compression`).
+- Draco (Apache-2.0, Google) — `public/draco/` decoder, hosted locally for offline use.
+- Basis transcoder (Apache-2.0, Binomial LLC) — `public/assets/basis/` for KTX2.
 - Rapier (Apache-2.0) — physics.
 - Capacitor (MIT) — Android shell.
+
+## Evaluated, not used (see docs/PART2-FIT.md)
+- recast-navigation-js, Effekseer WebGL, JoltPhysics.js (Rapier kept), ozz-animation — skipped with reasons.
+- Terrain3D / Voxel Tools (Godot) and Wicked Engine (separate C++ engine) — reference techniques only; no engine switch.
 
 ## Asset budget
 - Target realism foundation budget: 1024 MB (1 GB) max for streamed/game assets.
