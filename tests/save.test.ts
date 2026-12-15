@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeProgress, defaultProfile, SaveStore } from '../src/core/save.ts';
+import { blankThread, decodeProgress, defaultProfile, SaveStore, tieKnot, travel } from '../src/core/save.ts';
 import { decodePreferences } from '../src/core/preferences.ts';
 
 const fresh = {
+  thread: blankThread(),
   version: 3, rev: 0, lights: [], tasks: [], cape: 'fern',
   profile: defaultProfile(), realm: 'valley', realmsVisited: ['valley'],
   xp: 0, currency: 0, materials: { feather: 0, bloom: 0, stone: 0 },
@@ -12,6 +13,26 @@ const fresh = {
   shrines: [], notes: [], discoveries: [], sideQuests: [],
   raceBest: null, raceRings: [], raceBonuses: 0, waypoint: null, position: null, cosmeticsOwned: ['fern'], loot: [],
 };
+
+test('world gates are ordered and local discoveries survive a round trip', () => {
+  const p = decodeProgress(JSON.stringify({version:3, realm:'snow', shrines:['shrine-2'], xp:130}));
+  assert.equal(travel(p,1),false);
+  assert.equal(tieKnot(p.thread),false);
+  p.thread.flags.push('ready-0');
+  assert.equal(tieKnot(p.thread),true);
+  assert.equal(tieKnot(p.thread),false);
+  assert.equal(travel(p,2),false);
+  assert.equal(travel(p,1),true);
+  assert.deepEqual(p.shrines,[]);
+  p.loot.push('stone-1');
+  const q = decodeProgress(JSON.stringify(p));
+  assert.equal(travel(q,0),true);
+  assert.deepEqual(q.shrines,['shrine-2']);
+  assert.equal(q.realm,'snow');
+  assert.equal(q.xp,130);
+  assert.equal(travel(q,1),true);
+  assert.deepEqual(q.loot,['stone-1']);
+});
 
 test('corrupt or future save falls back without throwing', () => {
   for (const raw of [null, '{', 'null', '[]', '{"version":3}']) {

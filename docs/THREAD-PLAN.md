@@ -1,0 +1,10 @@
+# Thread of Winds · implementation plan
+
+Aira follows her grandmother's blank map. Every few seconds choose a trail, glide, land or talk; every few minutes return a creature, rekindle a sanctuary or reveal a route. Flight energy creates decisions, not failure: land, rest, try again, keep discoveries. Lead with a nearby storyteller, then a short guided launch before asking for a long crossing. Warm brass marks interactions; blue silk marks travel. The traveller's red silhouette must read against every sky.
+
+1. **World foundation.** Keep the original 2 km map and its four internal portal IDs. Use five independently seeded heightfields, one active Three/Rapier scene at a time. Persist the outgoing world's local state and atomically switch the active chapter before reusing the real boot loader. Separate global unlocks from local shrine, loot and position records. Add gate interaction, locked atlas, landscape guard, per-world palettes, weather motifs and sound, scalable rendering and compressed materials. Verify actual decoding, migration, gating and boot.
+2. **Settlement routes.** Place distinct capitals, roads, palace halls, inhabited and abandoned buildings, cave chambers and temple sanctums on the heightfields. Share site coordinates between collision, navigation, quests and map. Batch static surfaces, preserve open doors and test views from inside.
+3. **People and story.** Build the five named chapters as persisted objectives feeding the same gate authority. Add animated residents and wildlife, side errands, flying and land companions, pet, dialogue and journal. Keep retries gentle; test progression, rewards and return to free roam.
+4. **Landscape finish.** Refine the glass HUD, joystick, gesture ownership, map zoom/pan/teleports and save selection. Profile real rendered frames, validate packaged offline assets, rebuild Android and document device limitations.
+
+Per phase: test, production build, browser captures and review, logical commits pushed to main. Capture files stay out of Git. No keys or hosted game services. Android size is APK plus installed overhead, cache and downloads, never the size of `public/`.

@@ -1,4 +1,4 @@
-export const CAPES = { fern: '#779e80', amber: '#dca65d', dusk: '#9a8cb6', comet: '#7fd4c1' } as const;
+export const CAPES = { scarlet: '#d72e34', fern: '#779e80', amber: '#dca65d', dusk: '#9a8cb6', comet: '#7fd4c1' } as const;
 export type MaterialKind = 'feather' | 'bloom' | 'stone';
 export interface Talents { swift: number; wings: number; deepLight: number }
 export interface Gear { windCharm: boolean; stoneBoots: boolean; secondWind: boolean }
@@ -16,6 +16,7 @@ export interface Profile {
 }
 
 export interface Progress {
+  thread: Thread;
   version: 3;
   /** Monotonic revision incremented on every persist; newest tab wins. */
   rev: number;
@@ -44,8 +45,66 @@ export interface Progress {
   loot: string[];
 }
 
-const KEY = 'verdant-vale-progress-v1';
-const BACKUP_KEY = 'verdant-vale-progress-v1-backup';
+export const WORLDS = ['Verdant Vale', 'Amberfall', 'Umbral Hollow', 'Frostmere Reach', 'Skyhaven Isles'];
+export const GATES = ['Ring the Great Tree bell', 'Lead the sunset flock', 'Light the Hollow Heart', 'Wake the aurora', 'Retie the last knot'];
+const LOCAL = ['realm','realmsVisited','shrines','notes','discoveries','loot','position','waypoint','lights','tasks','sideQuests','raceBest','raceBonuses','raceRings'] as const;
+type LocalState = Pick<Progress, typeof LOCAL[number]>;
+export interface Thread {
+  world: number;
+  knots: number;
+  pages: Record<number, LocalState>;
+  flags: string[];
+  pet: string;
+  petName: string;
+}
+export function blankThread(): Thread {
+  return {world:0, knots:0, pages:{}, flags:[], pet:'', petName:''};
+}
+function localState(p: Progress): LocalState {
+  return Object.fromEntries(LOCAL.map(key => [key, p[key]])) as LocalState;
+}
+function readThread(raw?: Thread): Thread {
+  const t = blankThread();
+  if (!raw) return t;
+  t.knots = nonNegativeInt(raw.knots, WORLDS.length);
+  t.world = nonNegativeInt(raw.world, Math.min(t.knots, WORLDS.length - 1));
+  t.flags = idList(raw.flags, 500);
+  t.pet = idList([raw.pet])[0] ?? '';
+  t.petName = typeof raw.petName === 'string' ? raw.petName.replace(/[<>\u0000-\u001f]/g,'').slice(0,16) : '';
+  for (let i=0; i<=t.knots && i<WORLDS.length; i++) {
+    const page = raw.pages?.[i];
+    if (page && i !== t.world) {
+      t.pages[i] = localState(decodeProgress(JSON.stringify({...page, version:3, thread:undefined})));
+    }
+  }
+  return t;
+}
+export function travel(p: Progress, next: number): boolean {
+  const t = p.thread;
+  if (!Number.isInteger(next) || next < 0 || next >= WORLDS.length || next > t.knots || next === t.world) return false;
+  t.pages[t.world] = localState(p);
+  if (p.tasks.includes('spirit') && !p.cosmeticsOwned.includes('amber')) p.cosmeticsOwned.push('amber');
+  if (p.tasks.includes('star') && !p.cosmeticsOwned.includes('dusk')) p.cosmeticsOwned.push('dusk');
+  Object.assign(p, t.pages[next] ?? localState(decodeProgress(null)));
+  delete t.pages[next];
+  t.world = next;
+  return true;
+}
+export function tieKnot(t: Thread): boolean {
+  if (t.world !== t.knots || t.knots >= WORLDS.length || !t.flags.includes(`ready-${t.world}`)) return false;
+  t.knots++;
+  return true;
+}
+export function currentSlot(): number {
+  if (typeof window==='undefined') return 1;
+  try { return [2,3].includes(Number(localStorage.getItem('vale-slot'))) ? Number(localStorage.getItem('vale-slot')) : 1; }
+  catch { return 1; }
+}
+export function slotKey(slot:number):string {
+  return 'verdant-vale-progress-v1' + (slot === 1 ? '' : `-slot-${slot}`);
+}
+const KEY = slotKey(currentSlot());
+const BACKUP_KEY = KEY + '-backup';
 
 function isUsableSave(raw: string | null): boolean {
   if (!raw) return false;
@@ -69,7 +128,7 @@ export const PROFILE_PRESETS: Record<CharacterVariant, { outfit: string; hair: s
 
 export function defaultProfile(): Profile {
   return {
-    name: 'Wanderer',
+    name: 'Aira',
     character: 'wanderer',
     outfit: PROFILE_PRESETS.wanderer.outfit,
     hair: PROFILE_PRESETS.wanderer.hair,
@@ -104,15 +163,15 @@ function nonNegativeInt(value: unknown, max = 999999): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.min(max, Math.max(0, Math.floor(value))) : 0;
 }
-function idList(value: unknown): string[] {
+function idList(value: unknown, max = 60): string[] {
   return Array.isArray(value)
-    ? [...new Set(value.filter((id): id is string => typeof id === 'string' && /^[a-z0-9-]+$/.test(id)))].slice(0, 60)
+    ? [...new Set(value.filter((id): id is string => typeof id === 'string' && /^[a-z0-9-]+$/.test(id)))].slice(0, max)
     : [];
 }
 
 export function decodeProgress(raw: string | null): Progress {
   const fresh: Progress = {
-    version: 3, rev: 0, lights: [], tasks: [], cape: 'fern',
+    thread: blankThread(), version: 3, rev: 0, lights: [], tasks: [], cape: 'fern',
     profile: defaultProfile(), realm: 'valley', realmsVisited: ['valley'],
     xp: 0, currency: 0, materials: { feather: 0, bloom: 0, stone: 0 },
     talents: { swift: 0, wings: 0, deepLight: 0 },
@@ -132,7 +191,7 @@ export function decodeProgress(raw: string | null): Progress {
     const lights = Array.isArray(value.lights)
       ? [...new Set(value.lights.filter(id => typeof id === 'string' && /^light-(?:[0-9]|[1-9][0-9])$/.test(id)))].slice(0, 100) : [];
     const ownedCosmetics = idList(value.cosmeticsOwned).filter(id => id in CAPES);
-    const capeOptions: string[] = ['fern', ...(tasks.includes('spirit') ? ['amber'] : []),
+    const capeOptions: string[] = ['fern', 'scarlet', ...(tasks.includes('spirit') ? ['amber'] : []),
       ...(tasks.includes('star') ? ['dusk'] : []), ...ownedCosmetics];
     const cape = capeOptions.includes(value.cape as string) ? value.cape as Cape : 'fern';
     const realm = REALMS.includes(value.realm as RealmId) ? value.realm as RealmId : 'valley';
@@ -150,11 +209,11 @@ export function decodeProgress(raw: string | null): Progress {
       Number.isFinite(value.position.x) && Number.isFinite(value.position.y) && Number.isFinite(value.position.z)
       ? {
         x: Math.min(990, Math.max(-990, value.position.x)),
-        y: Math.min(220, Math.max(-10, value.position.y)),
+        y: Math.min(220, Math.max(-100, value.position.y)),
         z: Math.min(990, Math.max(-990, value.position.z)),
       } : null;
     return {
-      version: 3, rev: nonNegativeInt(value.rev), tasks, lights, cape,
+      thread: readThread(value.thread), version: 3, rev: nonNegativeInt(value.rev), tasks, lights, cape,
       profile: sanitizeProfile(value.profile),
       realm, realmsVisited: visited,
       xp: nonNegativeInt(value.xp),
@@ -206,6 +265,7 @@ export class SaveStore {
       }
     } catch { this.available = false; }
     this.progress = restored ?? decodeProgress(null);
+    if (!restored) this.progress.cape = 'scarlet';
     // Two-tab guard: adopt a newer revision written by another tab instead of
     // later overwriting it with this tab's stale state.
     (globalThis as { addEventListener?: Window['addEventListener'] }).addEventListener?.(

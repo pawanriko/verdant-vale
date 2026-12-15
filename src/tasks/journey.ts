@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  CAPES, PROFILE_PRESETS, SaveStore, sanitizeProfile,
+  CAPES, PROFILE_PRESETS, SaveStore, sanitizeProfile, blankThread,
   type Cape, type Profile,
 } from '../core/save.ts';
 import type { Terrain } from '../world/terrain.ts';
@@ -19,7 +19,7 @@ export interface Landmark {
 export type JourneyEvent = 'light' | 'task' | 'bell';
 /** Progress is authoritative here; UI only reads it and sends interaction intent. */
 export class Journey {
-  readonly save = new SaveStore();
+  readonly save: SaveStore;
   readonly landmarks: Landmark[] = [];
   readonly lights: THREE.Vector3[] = [];
   readonly spiritPosition = new THREE.Vector3();
@@ -44,8 +44,9 @@ export class Journey {
 
   constructor(
     scene: THREE.Scene, terrain: Terrain,
-    player: Player, traveller: Traveller, bursts?: CollectBursts,
+    player: Player, traveller: Traveller, bursts?: CollectBursts, save = new SaveStore(),
   ) {
+    this.save = save;
     this.terrain = terrain;
     this.player = player;
     this.traveller = traveller;
@@ -106,7 +107,7 @@ export class Journey {
   get lightCount(): number { return this.save.progress.lights.length; }
   get completed(): number { return this.save.progress.tasks.length; }
   get availableCapes(): Cape[] {
-    return ['fern', ...(this.done('spirit') ? ['amber'] : []), ...(this.done('star') ? ['dusk'] : []),
+    return ['scarlet', 'fern', ...(this.done('spirit') || this.save.progress.cosmeticsOwned.includes('amber') ? ['amber'] : []), ...(this.done('star') || this.save.progress.cosmeticsOwned.includes('dusk') ? ['dusk'] : []),
       ...(this.save.progress.cosmeticsOwned.includes('comet') ? ['comet'] : [])] as Cape[];
   }
   showMessage(text: string): void { this.say(text); }
@@ -142,7 +143,8 @@ export class Journey {
   resetProgress(): void {
     this.save.progress.lights = [];
     this.save.progress.tasks = [];
-    this.save.progress.cape = 'fern';
+    this.save.progress.thread = blankThread();
+    this.save.progress.cape = 'scarlet';
     this.save.progress.realm = 'valley';
     this.save.progress.realmsVisited = ['valley'];
     this.save.progress.xp = 0;
