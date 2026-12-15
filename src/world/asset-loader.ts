@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 export type AssetKind = 'texture' | 'ktx2' | 'gltf' | 'hdr' | 'audio' | 'binary';
 
@@ -50,9 +51,12 @@ export class AssetLoader {
   constructor(manifest: AssetManifest, renderer?: THREE.WebGLRenderer) {
     this.manifest = manifest;
     const draco = new DRACOLoader();
-    // CDN decoder keeps repo small; loader is optional when no Draco-compressed models are present.
-    draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+    // Local decoder (public/draco/, copied from three examples) so glTF loading
+    // works fully offline / in the Android WebView with no CDN dependency.
+    draco.setDecoderPath('/draco/');
     this.gltf.setDRACOLoader(draco);
+    // meshoptimizer (gltfpack) compressed geometry support.
+    this.gltf.setMeshoptDecoder(MeshoptDecoder);
     this.ktx2 = new KTX2Loader();
     this.ktx2.setTranscoderPath('/assets/basis/');
     if (renderer) this.ktx2.detectSupport(renderer);

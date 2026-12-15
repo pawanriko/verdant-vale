@@ -154,8 +154,10 @@ async function boot(): Promise<void> {
     scene.environmentIntensity = 0.28;
     pmrem.dispose();
   }
-  // Stream non-critical ambience in the background (does not block first playable frame).
-  void assets.loadGroup(AMBIENT_ASSET_IDS, (p) => {
+  // Stream non-critical ambience in the background (does not block first playable
+  // frame). The promise is chained to the soundscape AFTER it is constructed
+  // below, so a fast decode can never hit a TDZ reference.
+  const ambientLoad = assets.loadGroup(AMBIENT_ASSET_IDS, (p) => {
     // Only nudge the bar during boot; never regress or override final stages.
     if (!loaderDone && loaderStagePct < 96) {
       const pct = Math.min(95, 92 + Math.round(p.percent * 3));
@@ -223,6 +225,11 @@ async function boot(): Promise<void> {
   const journey = new Journey(scene, terrain, player, traveller, bursts);
   const journeyHud = new JourneyHud();
   const sound = new Soundscape();
+  void ambientLoad.then(() => {
+    // Actually play the streamed loops (gesture-gated inside the soundscape).
+    sound.setAmbientLoop('wind-loop', assets.getAudio('wind-loop'), 0.14);
+    sound.setAmbientLoop('water-loop', assets.getAudio('water-loop'), 0.0);
+  });
   const progress = journey.save.progress;
   const baseTuning = { ...player.tuning };
   let recentDiscovery = 0;
@@ -848,6 +855,12 @@ async function boot(): Promise<void> {
     const dt = Math.min(rawDt, 0.25);
     sound.update(player.horizontalSpeed, player.flightMode === 'glide' || player.flightMode === 'fly',
       River.contains(player.position.x, player.position.y, player.position.z), preferences.paused, weatherSnapshot.precipitation);
+    // Spatial-ish ambience: water loop swells near the river, wind by realm/rain.
+    sound.updateAmbience(
+      Math.abs(player.position.x - riverCenterX(player.position.z)) < 46,
+      weatherSnapshot.precipitation,
+      currentRealm.id,
+    );
     if (preferences.paused) {
       accumulator = 0;
       frameLimiter.reset();

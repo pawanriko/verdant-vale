@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "node scripts/check-asset-budget.mjs && tsc && vite build",
     "preview": "vite preview",
     "test": "node --test tests/player.test.ts tests/terrain.test.ts tests/save.test.ts tests/frame-limiter.test.ts tests/atmosphere.test.ts",
     "cap:add": "cap add android",
