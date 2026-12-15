@@ -24,6 +24,7 @@ import { PreferenceStore, type AndroidPreferences } from './core/preferences.ts'
 import { SkyCycle } from './world/sky-cycle.ts';
 import { WeatherSystem } from './world/weather.ts';
 import { RealmPortals, type RealmDefinition, type RealmId } from './world/realms.ts';
+import { ThermalField, TrailMotes } from './world/traversal.ts';
 import { PostProcessing } from './world/post-processing.ts';
 import { Exploration } from './world/exploration.ts';
 import { SideQuests } from './tasks/side-quests.ts';
@@ -391,6 +392,17 @@ async function boot(): Promise<void> {
     }
   }
   let currentRealm: RealmDefinition = realms.definitions[0];
+  // Traversal layer: thermal columns + recharge mote trails from the valley
+  // hub to each district (and the Great Tree), so the 2 km world is flyable
+  // mostly airborne. Routes fan out from the valley portal spawn.
+  const routeTargets = [
+    ...realms.definitions.slice(1).map(d => d.spawnPosition),
+    ...exploration.landmarkPositions.filter((_, i) => exploration.landmarkIds[i] === 'giant-tree'),
+  ];
+  const thermalField = new ThermalField(terrain, routeTargets, exploration.shrines.map(s => s.position));
+  scene.add(thermalField.group);
+  const trailMotes = new TrailMotes(terrain, routeTargets, realms.definitions[0].spawnPosition);
+  scene.add(trailMotes.group);
   realms.onTravel = realm => {
     currentRealm = realm;
     const progress = journey.save.progress;
@@ -828,6 +840,8 @@ async function boot(): Promise<void> {
       minimap,
       mapMarkers,
       exploration,
+      thermals: thermalField,
+      trails: trailMotes,
       bursts,
       photo,
       home,
@@ -951,8 +965,14 @@ async function boot(): Promise<void> {
         const aboveGround = Math.max(0, player.position.y - groundHere);
         const thermalBand = Math.max(0, 1 - Math.abs(aboveGround - 9) / 16);
         const slopeFactor = Math.min(1, Math.max(0, (slopeMag - 0.3) / 1.1));
-        player.tuning.thermalLift = slopeFactor * thermalBand * 7.5 *
+        const slopeThermal = slopeFactor * thermalBand * 7.5 *
           (0.35 + weatherSnapshot.wind * 0.55) * (currentRealm.id === 'desert' ? 1.45 : 1);
+        // Explicit thermal columns (routes, ring, shrines) dominate when inside.
+        const thermal = thermalField.influenceAt(player.position);
+        player.tuning.thermalLift = Math.max(slopeThermal, thermal.lift);
+        if (!player.isGrounded && thermal.energyRate > 0) player.rechargeCape(thermal.energyRate * FIXED_DT);
+        // Recharge-trail motes along the district routes.
+        trailMotes.update(FIXED_DT, player.position, (amount) => player.rechargeCape(amount));
         // Buoyancy while wading/swimming: partly offsets gravity in the river.
         player.tuning.waterLift = inWater && !player.isGrounded ? 13 : 0;
       }
@@ -1109,6 +1129,8 @@ async function boot(): Promise<void> {
       player.position.y,
       Math.round(player.position.z / texelNow) * texelNow,
     );
+    thermalField.updateVisual(t);
+    trailMotes.updateVisual(t);
     skyCycle.update(renderDt, weatherSnapshot, currentRealm.ambience, snappedFocus);
     const fog = scene.fog as THREE.Fog;
     lightDir.copy(sun.position).sub(snappedFocus).normalize();
