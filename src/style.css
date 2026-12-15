@@ -522,21 +522,50 @@ body.ui-idle #minimap { pointer-events: none !important; }
   #minimap { left: max(12px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 208px); width: 80px; height: 80px; }
   #journey-message { top: 24%; }
 }
+@media (max-width: 400px) and (orientation: portrait) {
+  /* <=360px portrait (e.g. 360x740): tighten top row so HUD card and icon
+     cluster never collide; keep minimap below objective. */
+  #journey-hud { width: min(176px, calc(100vw - max(14px, env(safe-area-inset-left)) - max(14px, env(safe-area-inset-right)) - 124px)); padding: 7px 8px; gap: 7px; }
+  .hud-portrait { width: 42px; height: 42px; }
+  #player-name { font-size: 12px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #cape-energy { width: 88px; }
+  #cape-energy-value { font-size: 10px; }
+  .hud-icon-button { width: 44px; height: 44px; }
+  .hud-icon-button svg { width: 20px; height: 20px; }
+  .bag-button { right: calc(max(12px, env(safe-area-inset-right)) + 50px); }
+  .home-button { right: calc(max(12px, env(safe-area-inset-right)) + 100px); }
+  #light-count { top: calc(max(14px, env(safe-area-inset-top)) + 50px); font-size: 11px; padding: 6px 10px; }
+  #hud-fps { top: calc(max(14px, env(safe-area-inset-top)) + 78px); }
+  #hud-compass { top: calc(max(14px, env(safe-area-inset-top)) + 104px); width: min(200px, 72vw); }
+  #area-name { top: calc(max(14px, env(safe-area-inset-top)) + 134px); max-width: 94vw; }
+  #objective { top: calc(max(14px, env(safe-area-inset-top)) + 160px); max-width: 94vw; }
+  #minimap { top: calc(max(14px, env(safe-area-inset-top)) + 196px); width: 74px; height: 74px; }
+}
 @media (orientation: landscape) and (max-height: 520px) {
-  #journey-hud { top: max(10px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left)); width: 238px; padding: 8px 10px; gap: 9px; }
-  .hud-portrait { width: 52px; height: 52px; }
-  #journey-hud label { font-size: 11px; }
-  #player-name { font-size: 13px; }
-  #hud-compass { top: max(10px, env(safe-area-inset-top)); width: min(220px, 32vw); height: 26px; }
-  #area-name { top: calc(max(10px, env(safe-area-inset-top)) + 30px); font-size: 11px; width: auto; max-width: 34vw; padding: 4px 10px; }
-  #objective { top: calc(max(10px, env(safe-area-inset-top)) + 58px); max-width: 38vw; font-size: 11px; padding: 4px 10px; }
-  #light-count { top: calc(max(10px, env(safe-area-inset-top)) + 56px); right: max(14px, env(safe-area-inset-right)); font-size: 12px; }
-  #hud-fps { top: calc(max(10px, env(safe-area-inset-top)) + 86px); right: max(14px, env(safe-area-inset-right)); font-size: 10px; }
-  .hud-icon-button { width: 46px; height: 46px; }
-  .hud-icon-button svg { width: 22px; height: 22px; }
-  .settings-button { top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); }
-  .bag-button { top: max(10px, env(safe-area-inset-top)); right: calc(max(14px, env(safe-area-inset-right)) + 54px); }
-  .home-button { top: max(10px, env(safe-area-inset-top)); right: calc(max(14px, env(safe-area-inset-right)) + 108px); }
-  #minimap { left: max(14px, env(safe-area-inset-left)); top: calc(max(10px, env(safe-area-inset-top)) + 92px); width: 88px; height: 88px; }
-  #journey-message { top: 27%; font-size: 13px; }
+  #journey-hud { top: max(8px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); width: min(220px, 34vw); padding: 7px 9px; gap: 8px; }
+  .hud-portrait { width: 46px; height: 46px; }
+  #journey-hud label { font-size: 10px; }
+  #player-name { font-size: 12px; }
+  #cape-energy { width: 100px; }
+  #flight-label { display: none; }
+  #hud-compass { top: max(8px, env(safe-area-inset-top)); width: min(180px, 26vw); height: 24px; }
+  #area-name { top: calc(max(8px, env(safe-area-inset-top)) + 28px); font-size: 10px; width: auto; max-width: 30vw; padding: 4px 10px; }
+  /* Place objective below the compass/area stack and clear of the minimap. */
+  #objective { top: calc(max(8px, env(safe-area-inset-top)) + 84px); left: calc(max(12px, env(safe-area-inset-left)) + 86px); transform: none; max-width: min(42vw, 320px); font-size: 10px; padding: 4px 10px; text-align: left; }
+  #light-count { top: calc(max(8px, env(safe-area-inset-top)) + 52px); right: max(12px, env(safe-area-inset-right)); font-size: 11px; padding: 6px 10px; }
+  #hud-fps { top: calc(max(8px, env(safe-area-inset-top)) + 80px); right: max(12px, env(safe-area-inset-right)); font-size: 10px; }
+  .hud-icon-button { width: 42px; height: 42px; }
+  .hud-icon-button svg { width: 20px; height: 20px; }
+  .settings-button { top: max(8px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+  .bag-button { top: max(8px, env(safe-area-inset-top)); right: calc(max(12px, env(safe-area-inset-right)) + 48px); }
+  .home-button { top: max(8px, env(safe-area-inset-top)); right: calc(max(12px, env(safe-area-inset-right)) + 96px); }
+  #minimap { left: max(12px, env(safe-area-inset-left)); top: calc(max(8px, env(safe-area-inset-top)) + 86px); width: 74px; height: 74px; }
+  #journey-message { top: 30%; font-size: 12px; max-width: min(60vw, 420px); }
+}
+@media (orientation: landscape) and (max-height: 400px) {
+  /* Very short landscape (e.g. 700x360): keep quest/minimap clear of HUD. */
+  #journey-hud { width: min(200px, 32vw); gap: 6px; }
+  #objective { top: calc(max(8px, env(safe-area-inset-top)) + 86px); left: calc(max(12px, env(safe-area-inset-left)) + 82px); max-width: min(44vw, 300px); }
+  #area-name { max-width: 26vw; }
+  #minimap { top: calc(max(8px, env(safe-area-inset-top)) + 82px); width: 68px; height: 68px; }
 }

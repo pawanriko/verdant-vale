@@ -143,6 +143,16 @@
 @media (orientation: portrait) {
   .touch-actions { transform: scale(calc(var(--touch-scale) * 0.88)); }
 }
+@media (max-width: 400px) and (orientation: portrait) {
+  .touch-stick { width: 90px; bottom: max(14px, env(safe-area-inset-bottom)); }
+  .touch-actions { transform: scale(calc(var(--touch-scale) * 0.8)); width: 200px; height: 190px; }
+  .touch-btn-primary { width: 74px; height: 74px; font-size: 16px; }
+  .touch-action-btn[data-action="ShiftLeft"] { width: 56px; height: 56px; right: 78px; bottom: 28px; }
+  .touch-action-btn[data-action="KeyF"] { width: 54px; height: 54px; right: 64px; bottom: 92px; }
+  .touch-action-btn[data-action="KeyE"] { width: 52px; height: 52px; right: 128px; bottom: 58px; }
+  .touch-action-btn[data-action="KeyQ"] { width: 46px; height: 46px; right: 136px; bottom: 122px; }
+  .touch-action-btn[data-action="KeyP"] { width: 46px; height: 46px; right: 174px; bottom: 90px; }
+}
 @media (max-height: 360px) {
   .touch-stick { width: 86px; }
 }

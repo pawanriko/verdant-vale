@@ -96,3 +96,10 @@
   .home-buttons { flex-direction: row; flex-wrap: wrap; justify-content: center; width: min(640px, 92vw); }
   .home-btn { min-height: 48px; padding: 9px 18px; font-size: 14px; }
 }
+@media (max-width: 400px) and (orientation: portrait) {
+  .home-logo { width: min(150px, 34vw); }
+  .home-title { font-size: clamp(28px, 9vw, 40px); letter-spacing: 0.1em; }
+  .home-tagline { font-size: 11px; margin-bottom: 8px; max-width: 88vw; }
+  .home-btn { width: min(240px, 78vw); min-height: 48px; padding: 10px 18px; font-size: 14px; }
+  .home-credits { max-width: min(320px, 90vw); font-size: 12.5px; }
+}
