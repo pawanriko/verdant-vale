@@ -98,7 +98,7 @@ export class PostProcessing {
     if (!this.bloom) {
       this.bloom = new UnrealBloomPass(
         new THREE.Vector2(this.width * this.pixelRatio, this.height * this.pixelRatio),
-        this.bloomStrength, 0.55, 0.78,
+        this.bloomStrength, 0.22, 1.15,
       );
       // Insert directly after the RenderPass.
       composer.passes.splice(1, 0, this.bloom);

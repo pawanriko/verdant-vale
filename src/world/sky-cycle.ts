@@ -182,7 +182,7 @@ export class SkyCycle {
           float sunDisc = smoothstep(0.9993, 0.99975, sunDot);
           float sunHalo = pow(max(sunDot, 0.0), 90.0) * 0.35
             + pow(max(sunDot, 0.0), 6.0) * 0.12;
-          color += uSunColor * (sunDisc * 1.6 + sunHalo) * uSunDisc;
+          color += uSunColor * (sunDisc * 1.15 + sunHalo * 0.8) * uSunDisc;
 
           // Moon: slightly larger pale disc with a soft rim.
           float moonDot = dot(dir, uMoonDir);
