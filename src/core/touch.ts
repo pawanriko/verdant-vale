@@ -136,7 +136,9 @@ export function createTouchControls(canvas: HTMLElement, intents: TouchIntents):
     button.setAttribute('aria-label', action.label);
     actions.append(button);
     cooldownEls.set(action.code, button);
-    const blocked = () => (cooldowns.get(action.code) ?? 0) > 0.02;
+    // Low cape energy must limit flight duration, never block glide/jump input.
+    // Space cooldown is visual-only; Dash remains hard-blocked while cooling down.
+    const blocked = () => action.code !== 'Space' && (cooldowns.get(action.code) ?? 0) > 0.02;
     track(button, () => {
       if (blocked()) return;
       button.classList.add('pressed');
@@ -179,7 +181,8 @@ export function createTouchControls(canvas: HTMLElement, intents: TouchIntents):
       if (!el) return;
       el.style.setProperty('--cd', frac.toFixed(3));
       el.classList.toggle('on-cooldown', frac > 0.02);
-      if (frac > 0.02) el.setAttribute('aria-disabled', 'true');
+      // Space must remain usable at low energy (duration-limited, not input-blocked).
+      if (frac > 0.02 && code !== 'Space') el.setAttribute('aria-disabled', 'true');
       else el.removeAttribute('aria-disabled');
     },
   };
