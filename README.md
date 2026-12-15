@@ -45,10 +45,12 @@ same heightfield: Verdant Vale, Frostmere (snow/ice lake), Sunfall Dunes
 (desert oasis) and the Skyroot Isles (floating islands). Press **E** / tap
 Interact at a portal to travel onward; your current realm is saved.
 
-Beyond the main path, the valley hides five kindleable shrines with pillars
-of light, four lore notes, three ruined courts with painted murals, a hidden
-cave, a trader village with a forge, rare loot, a sailboat on the river and
-rideable grazers. Nothing is timed and nothing can be lost — wander freely.
+Beyond the main path, nine kindleable shrines (five valley, one per outer
+district) glow with pillars of light, four lore notes, three ruined courts
+with painted murals, a hidden cave, a trader village with a forge, rare loot,
+a sailboat on the river and rideable grazers. Thermal columns and chains of
+recharge motes along each district route keep long flights airborne. Nothing
+is timed and nothing can be lost — wander freely.
 
 ## What is built
 
@@ -77,7 +79,7 @@ rideable grazers. Nothing is timed and nothing can be lost — wander freely.
   accessories (leaf crown, lantern, scarf, staff) and unlockable cape colours.
 - **Camera** — pointer-lock third-person orbit with smoothing and physics
   collision (touch devices use drag look).
-- **Progress** — versioned `localStorage` (schema v2) for collected lights,
+- **Progress** — versioned `localStorage` (schema v3) for collected lights,
   ordered tasks, cape, traveller profile/name, current realm and all settings.
   Corrupt or unavailable storage falls back safely to defaults.
 - **Graphics pipeline** — optional HDR bloom + colour-grade post chain
@@ -91,14 +93,15 @@ rideable grazers. Nothing is timed and nothing can be lost — wander freely.
   a full settings suite (below), loading screen and touch controls. The HUD
   fades away after 5 idle seconds for a clean exploration view.
 - **Live map** — minimap redraws ~12×/s with your position, direction arrow,
-  coordinates and markers; tap it (or the Map button) for the full map with a
-  100 m grid, river, landmarks and portal locations. Tap anywhere on the full
+  coordinates and markers; tap it for the full map with a
+  200 m grid, river, landmarks and portal locations. Tap anywhere on the full
   map to set a waypoint (ring marker + distance in the objective), or tap an
   unlocked landmark/portal marker to fast-travel there.
-- **Exploration & secrets** — 5 shrines with light beams, 4 readable lore
+- **Exploration & secrets** — 9 shrines with light beams, 4 readable lore
   notes, 3 ruin courts with murals, a hidden cave, a fountain village with
-  NPCs, a vendor and a forge, plus 10 material loot pickups (feathers, blooms,
-  river stones) scattered off the main path.
+  NPCs, a vendor and a forge, plus 14 material loot pickups (feathers, blooms,
+  river stones) scattered off the main path, and 16 mid-route discoveries
+  (rest spots, waymarker ruins, still lakes) between the districts.
 - **Side quests & races** — optional unhurried tasks (read notes, kindle
   shrines, explore, gather light) and a golden-ring wind race with a personal
   best; no timers, no fail states.
@@ -116,11 +119,14 @@ rideable grazers. Nothing is timed and nothing can be lost — wander freely.
 
 ## Performance notes
 
-The production JS bundle is ~5.33 MB minified (~1.89 MB gzip) plus ~1.0 MB of
-local asset-pipeline WASM/decoder files (Draco/Basis) and a 12.7 MB packaged HDR
-sky (`public/assets/sky/env.hdr`, lazy-loaded). The core render/audio/game code
-is bundled; real-asset loading goes through a manifest-driven loader with real
-progress and optional fallbacks (`src/world/asset-loader.ts`).
+The production JS bundle is ~5.37 MB minified; the whole `dist/` (initial
+install payload) is ~8.6 MB, including exactly one local copy each of the
+Draco and Basis decoders (offline, no CDN) and ~3.4 MB of packaged assets
+(textures, HDR sky, GLB props incl. a meshopt-compressed lantern, audio
+loops). The 1 GiB cap is the *installed* size on the player's phone (APK +
+streamed downloads) — see `docs/ASSET-BUDGET.md`; the build gate enforces it.
+Real-asset loading goes through a manifest-driven loader with real progress
+and optional fallbacks (`src/world/asset-loader.ts`).
 
 Measured during development on an older Intel HD 4000 laptop (earlier build),
 terrain/grass LOD reduced typical views from roughly 295k triangles to about
@@ -134,7 +140,7 @@ proved function with zero console errors, not frame rate. Test on real
 ## Project layout
 
 ```text
-src/core/       noise, input, touch, save v2, preferences, frame statistics
+src/core/       noise, input, touch, save v3, preferences, frame statistics
 src/world/      terrain, river, vegetation, grass, atmosphere, waterfall life,
                 sky cycle, weather, portal realms, post-processing (bloom/grade)
 src/gameplay/   player physics, camera, procedural traveller + variants
@@ -143,7 +149,7 @@ src/audio/      procedural wind/rain/thunder and tones, separate volume buses
 src/ui/         journey HUD, full settings, live minimap/full map, touch styling
 src/vfx/        pooled splash particles
 tests/          Rapier, terrain/grass, save/profile and preference tests
-artifacts/      progress log, Android QA script, evidence and screenshots
+artifacts/      progress log and QA scripts (screenshots are local-only, gitignored)
 docs/           plan, route, Android build guide, performance-review prompt
 ```
 

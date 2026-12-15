@@ -15,6 +15,7 @@ export const ASSET_MANIFEST: AssetManifest = {
     { id: 'sky-env', kind: 'texture', url: '/assets/env/sky-env.png', bytes: 62912, critical: true, label: 'sky environment' },
     { id: 'sky-hdr', kind: 'hdr', url: '/assets/env/sky.hdr', bytes: 7052, critical: true, label: 'HDR sky environment' },
     { id: 'stone-lantern', kind: 'gltf', url: '/assets/models/stone-lantern.glb', bytes: 3776, critical: true, label: 'stone lantern prop' },
+    { id: 'stone-lantern-meshopt', kind: 'gltf', url: '/assets/models/stone-lantern-meshopt.glb', bytes: 2381, critical: true, label: 'stone lantern prop (meshopt)' },
     { id: 'wind-loop', kind: 'audio', url: '/assets/audio/wind-loop.wav', bytes: 264644, critical: false, optional: true, label: 'wind ambience' },
     { id: 'water-loop', kind: 'audio', url: '/assets/audio/water-loop.wav', bytes: 264644, critical: false, optional: true, label: 'water ambience' },
   ],

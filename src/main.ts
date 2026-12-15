@@ -382,7 +382,7 @@ async function boot(): Promise<void> {
   const realms = new RealmPortals(scene, terrain, world, groundBody);
   // Real GLB prop (original stone lantern, loaded via the asset pipeline):
   // clones ring the valley portal spawn. Optional at runtime if missing.
-  const lanternGltf = assets.getGLTF('stone-lantern');
+  const lanternGltf = assets.getGLTF('stone-lantern-meshopt') ?? assets.getGLTF('stone-lantern');
   if (lanternGltf) {
     const valleySpawn = realms.definitions[0].spawnPosition;
     for (let i = 0; i < 4; i++) {
@@ -697,6 +697,11 @@ async function boot(): Promise<void> {
     camRig.yaw = 1.0;
     camRig.pitch = 0.32;
     camRig.distance = 8;
+    // Frame the traveller off-centre (left third) so they never stand
+    // directly behind the Play button in the home backdrop.
+    const dirX = Math.sin(camRig.yaw);
+    const dirZ = Math.cos(camRig.yaw);
+    camRig.lookOffset.set(dirZ * 2.6, -0.7, -dirX * 2.6);
     camRig.snap(player.position, world, player.collider);
   };
   const enterGameCommon = () => {
@@ -706,6 +711,7 @@ async function boot(): Promise<void> {
     home.hide();
     skyCycle.setLocked(prefs.lockTime);
     if (prefs.lockTime) skyCycle.setTimeOfDay(prefs.timeOfDay);
+    camRig.lookOffset.set(0, 0, 0);
     camRig.snap(player.position, world, player.collider);
     input.reset();
   };

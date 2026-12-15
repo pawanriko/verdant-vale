@@ -20,6 +20,8 @@ export class ThirdPersonCamera {
   yaw = 0;
   pitch = 0.26;
   distance = 6.4;
+  /** Extra look-target offset (home-vista framing; zero in gameplay). */
+  readonly lookOffset = new THREE.Vector3();
 
   private readonly target = new THREE.Vector3();
   private readonly desired = new THREE.Vector3();
@@ -50,7 +52,7 @@ export class ThirdPersonCamera {
     this.pitch = clamp(this.pitch + look.y * SENSITIVITY, MIN_PITCH, MAX_PITCH);
 
     // Aim at chest height, not the capsule origin.
-    this.target.copy(focus);
+    this.target.copy(focus).add(this.lookOffset);
     this.target.y += 0.55;
     const snapping = this.firstFrame;
 
