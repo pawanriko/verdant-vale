@@ -318,7 +318,7 @@ export class Minimap {
         // Realm colour-coding: desert sand, snow blue-white, floating teal.
         const desert = smooth(210, 95, Math.hypot(wx - 220, wz - 220));
         const snowRealm = smooth(210, 95, Math.hypot(wx + 215, wz + 215));
-        const floatingRealm = smooth(170, 70, Math.hypot(wx - 230, wz + 230));
+        const floatingRealm = smooth(170, 70, Math.hypot(wx + 215, wz - 215));
         const riverKeep = (1 - smooth(18, 52, Math.abs(wx - riverX))) * (1 - smooth(waterY + 0.5, waterY + 4, h));
         if (desert > 0) {
           const t = desert * (1 - riverKeep);

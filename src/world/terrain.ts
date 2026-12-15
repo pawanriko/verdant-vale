@@ -357,7 +357,7 @@ export class Terrain {
         // Realm influence fields (visual only; physics heightfield unchanged).
         const desert = smoothstep(210, 95, Math.hypot(x - 220, z - 220));
         const snowRealm = smoothstep(210, 95, Math.hypot(x + 215, z + 215));
-        const floatingRealm = smoothstep(170, 70, Math.hypot(x - 230, z + 230));
+        const floatingRealm = smoothstep(170, 70, Math.hypot(x + 215, z - 215));
 
         if (h < waterY - 0.35 && toRiver < 46) out.copy(silt);
         else if (h < waterY + 1.2 && toRiver < 52) out.copy(sand);
