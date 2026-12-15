@@ -1,6 +1,9 @@
-// Enforces the streamed-asset budget at build time (PART 2).
+// Enforces the INSTALLED-size budget at build time.
+// The 1 GiB cap is what ships to the player's phone (initial install payload
+// == everything Vite copies from public/ into dist/, plus the JS/WASM bundle;
+// future streamed downloads must also fit under the same installed cap).
 // Fails the build when: a manifest URL is missing on disk, a declared byte
-// count drifts from the real file size, or packaged assets exceed 1 GiB.
+// count drifts from the real file size, or the shipped payload exceeds 1 GiB.
 import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -33,8 +36,11 @@ for (const [, url, bytes] of entries) {
     ok = false;
   }
 }
-const packaged = dirBytes(join(root, 'public/assets')) + dirBytes(join(root, 'public/draco'));
-console.log(`[asset-budget] declared=${(declared / 1048576).toFixed(2)}MB packaged=${(packaged / 1048576).toFixed(2)}MB budget=1024MB entries=${entries.length}`);
+// Initial-install payload: everything under public/ ships verbatim in dist/
+// (textures/models/audio/env + local decoders + icons/logo). The JS bundle
+// rides on top of this; streamed downloads report against the same 1 GiB cap.
+const packaged = dirBytes(join(root, 'public'));
+console.log(`[asset-budget] initial-install payload=${(packaged / 1048576).toFixed(2)}MB declared-assets=${(declared / 1048576).toFixed(2)}MB installed-cap=1024MB headroom=${(((BUDGET - packaged) / 1048576)).toFixed(2)}MB entries=${entries.length}`);
 if (!ok) process.exit(1);
 if (packaged > BUDGET) { console.error('[asset-budget] FAIL: packaged assets exceed 1GB budget'); process.exit(1); }
 console.log(`[asset-budget] OK (${((packaged / BUDGET) * 100).toFixed(2)}% of budget)`);

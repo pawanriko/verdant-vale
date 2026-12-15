@@ -1,9 +1,8 @@
 ﻿# Asset budget (Fix 11 realism foundation)
 
 ## Budget policy
-- **Total streamed asset budget (foundation):** 1024 MB (1 GB) maximum.
-- **Current packaged asset payload (this commit):** small procedural/original files in `public/assets/` + existing icons/logo; measured below.
-- **Rule:** never block first playable frame on non-critical assets. Critical path = terrain/physics/player controls; realism assets stream in with real progress.
+- **Installed-on-phone cap:** 1024 MB (1 GB) — APK payload + streamed downloads + cache on the player's Android device. This is NOT the PC repo/dist size; do not pad PC files toward 1 GB.
+- **Rule:** never block first playable frame on non-critical assets. Critical path = terrain/physics/player controls; realism assets stream in with real progress and lazy-load so first install stays small.
 
 ## Foundation capabilities implemented
 - Real asset manifest + loader (`src/world/asset-loader.ts`): grouped/chunked loading, per-asset progress, aggregate progress, async texture/model/audio/env loading.
