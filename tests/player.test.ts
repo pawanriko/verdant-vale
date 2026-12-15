@@ -114,9 +114,9 @@ test('glide descends gently, release falls, wind and movement respect map bounds
     intent.axis = { x: 1, y: 1 };
     intent.running = true;
     step(120);
-    assert.ok(player.position.x <= 490 && player.position.z >= -490);
-    player.teleport(600, 300, -600);
-    assert.deepEqual(player.position.toArray(), [490, 220, -490]);
+    assert.ok(player.position.x <= 990 && player.position.z >= -990);
+    player.teleport(1200, 300, -1200);
+    assert.deepEqual(player.position.toArray(), [990, 220, -990]);
     intent.pending = true;
     step();
     assert.ok(player.position.y <= 220);

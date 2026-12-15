@@ -38,6 +38,6 @@
   "maxClimbDegrees": 52,
   "minSlideDegrees": 52,
   "mass": 78,
-  "worldBoundary": 490,
+  "worldBoundary": 990,
   "maxAltitude": 220
 }

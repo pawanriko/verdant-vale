@@ -460,7 +460,7 @@ export class Exploration {
     }
 
     // Boat moored on the river just south of the spawn.
-    this.boatZ = clampNum(spawn.z + 30, -440, 440);
+    this.boatZ = clampNum(spawn.z + 30, -940, 940);
     const boatX = riverCenterX(this.boatZ);
     this.boatPosition.set(boatX, riverSurfaceY(this.boatZ) + 0.35, this.boatZ);
     this.boatYaw = Math.atan2(
@@ -657,7 +657,7 @@ export class Exploration {
         this.boatGroup.rotation.z = 0;
         return { consumed: true };
       }
-      this.boatZ = clampNum(this.boatZ + moveAxis.y * 7 * dt, -460, 460);
+      this.boatZ = clampNum(this.boatZ + moveAxis.y * 7 * dt, -960, 960);
       const offset = clampNum(moveAxis.x * 10, -12, 12);
       const bx = riverCenterX(this.boatZ) + offset;
       this.boatPosition.set(bx, riverSurfaceY(this.boatZ) + 0.35, this.boatZ);
@@ -804,8 +804,8 @@ export class Exploration {
     const maxHeight = options.maxHeight ?? 90;
     const minAbove = options.minAboveRiver ?? 1.5;
 
-    let bestX = clampNum(centerX, -460, 460);
-    let bestZ = clampNum(centerZ, -460, 460);
+    let bestX = clampNum(centerX, -960, 960);
+    let bestZ = clampNum(centerZ, -960, 960);
     let bestScore = Infinity;
 
     for (let i = 0; i < attempts; i++) {
@@ -819,8 +819,8 @@ export class Exploration {
       const slope = this.slopeAt(x, z, 3);
 
       let penalty = 0;
-      if (Math.abs(x) > 460) penalty += (Math.abs(x) - 460) * 2;
-      if (Math.abs(z) > 460) penalty += (Math.abs(z) - 460) * 2;
+      if (Math.abs(x) > 960) penalty += (Math.abs(x) - 960) * 2;
+      if (Math.abs(z) > 960) penalty += (Math.abs(z) - 960) * 2;
       if (h < riverY + minAbove) penalty += (riverY + minAbove - h) * 30;
       if (riverDist < minRiver) penalty += (minRiver - riverDist) * 1.6;
       if (slope > maxSlope) penalty += (slope - maxSlope) * 9;
@@ -846,8 +846,8 @@ export class Exploration {
       if (penalty === 0) break;
     }
 
-    bestX = clampNum(bestX, -460, 460);
-    bestZ = clampNum(bestZ, -460, 460);
+    bestX = clampNum(bestX, -960, 960);
+    bestZ = clampNum(bestZ, -960, 960);
     return new THREE.Vector3(bestX, this.terrain.heightAt(bestX, bestZ), bestZ);
   }
 

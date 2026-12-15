@@ -108,8 +108,8 @@ test('progression fields are clamped and comet cape requires ownership', () => {
   assert.equal(decoded.gear.windCharm, true);
   assert.deepEqual(decoded.shrines, ['shrine-1']);
   assert.equal(decoded.raceBest, 42.5);
-  assert.deepEqual(decoded.waypoint, { x: 490, z: -490 });
-  assert.deepEqual(decoded.position, { x: 490, y: 220, z: -490 });
+  assert.deepEqual(decoded.waypoint, { x: 990, z: -990 });
+  assert.deepEqual(decoded.position, { x: 990, y: 220, z: -990 });
   assert.equal(decodeProgress(JSON.stringify({ version: 3, position: { x: 'east', y: 1, z: 2 } })).position, null);
   assert.equal(decoded.cape, 'comet');
   const unowned = decodeProgress(JSON.stringify({ version: 3, lights: [], tasks: [], cape: 'comet' }));

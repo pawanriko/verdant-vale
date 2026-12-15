@@ -75,7 +75,9 @@ export class Terrain {
   private buildChunks(source: THREE.Mesh): THREE.Group {
     const group = new THREE.Group();
     group.name = 'terrain';
-    const cells = Math.ceil(this.resolution / 4);
+    // Chunk size is fixed in metres (~250 m) so LOD granularity stays constant
+    // as the world grows (8x8 chunks on the 2 km map, 4x4 on a 1 km map).
+    const cells = Math.ceil(250 / this.cellSize);
     const n = this.resolution + 1;
     const sourcePosition = source.geometry.getAttribute('position');
     const sourceNormal = source.geometry.getAttribute('normal');
@@ -158,9 +160,10 @@ export class Terrain {
     let h = n.fbm(x * 0.0012, z * 0.0012, 5) * 52;
     h += n.fbm(x * 0.0058, z * 0.0058, 4) * 11;
 
-    // Mountain ring around the valley edge.
+    // Mountain ring around the valley edge. Onset retuned for the 2 km map so
+    // quadrant realm anchors (~707 m out) stay below the high ridge line.
     const d = Math.hypot(x, z) / (this.size * 0.5);
-    const mountainMask = smoothstep(0.42, 1.02, d);
+    const mountainMask = smoothstep(0.58, 1.02, d);
     const ridges = n.ridged(x * 0.0021 + 11.3, z * 0.0021 - 4.7, 4);
     h += mountainMask * ridges * 138;
 
@@ -355,9 +358,11 @@ export class Terrain {
         const waterY = riverSurfaceY(z);
         const toRiver = Math.abs(x - riverCenterX(z));
         // Realm influence fields (visual only; physics heightfield unchanged).
-        const desert = smoothstep(210, 95, Math.hypot(x - 220, z - 220));
-        const snowRealm = smoothstep(210, 95, Math.hypot(x + 215, z + 215));
-        const floatingRealm = smoothstep(170, 70, Math.hypot(x + 215, z - 215));
+        // Centres match realms.ts portal anchors on the 2 km map (±500).
+        const desert = smoothstep(210, 95, Math.hypot(x - 500, z - 500));
+        const snowRealm = smoothstep(210, 95, Math.hypot(x + 500, z + 500));
+        const floatingRealm = smoothstep(170, 70, Math.hypot(x + 500, z - 500));
+        const forestRealm = smoothstep(260, 110, Math.hypot(x - 500, z + 500));
 
         if (h < waterY - 0.35 && toRiver < 46) out.copy(silt);
         else if (h < waterY + 1.2 && toRiver < 52) out.copy(sand);
@@ -394,6 +399,13 @@ export class Terrain {
         if (floatingRealm > 0) {
           const isle = tmp.set('#8fae95').lerp(rock, smoothstep(60, 120, h));
           out.lerp(isle, floatingRealm * 0.55);
+        }
+
+        // NE forest district (valley ambience, denser/deeper green ground).
+        if (forestRealm > 0) {
+          const deep = tmp.set('#4a6b45').lerp(forest, smoothstep(20, 70, h));
+          const riverKeep = (1 - smoothstep(18, 48, toRiver)) * (1 - smoothstep(waterY + 0.5, waterY + 4, h));
+          out.lerp(deep, forestRealm * (1 - riverKeep) * 0.7);
         }
 
         // Steep faces turn to bare rock regardless of altitude.

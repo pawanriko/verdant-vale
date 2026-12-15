@@ -197,7 +197,7 @@ export class RealmPortals {
     });
 
     const snowYaw = REALM_INFO.snow.yaw;
-    const snowPortal = this.findSafeSpot(terrain, -215, -215, 115, {
+    const snowPortal = this.findSafeSpot(terrain, -500, -500, 140, {
       minRiverDistance: 44,
       heightBand: [24, 95],
     });
@@ -212,7 +212,7 @@ export class RealmPortals {
     });
 
     const desertYaw = REALM_INFO.desert.yaw;
-    const desertPortal = this.findSafeSpot(terrain, 215, 215, 115, {
+    const desertPortal = this.findSafeSpot(terrain, 500, 500, 140, {
       minRiverDistance: 44,
       heightBand: [0, 42],
     });
@@ -227,7 +227,7 @@ export class RealmPortals {
     });
 
     const floatingYaw = REALM_INFO.floating.yaw;
-    const islandAnchor = this.findSafeSpot(terrain, -215, 215, 115, {
+    const islandAnchor = this.findSafeSpot(terrain, -500, 500, 140, {
       minRiverDistance: 44,
       heightBand: [0, 65],
     });
@@ -297,7 +297,7 @@ export class RealmPortals {
   }
 
   /**
-   * Deterministic golden-spiral search for a dry, flat spot inside +-470 m.
+   * Deterministic golden-spiral search for a dry, flat spot inside the map bounds.
    * River proximity, exclusion discs and a preferred height band are soft
    * penalties, so a usable point is always returned even on awkward terrain.
    */
@@ -308,7 +308,7 @@ export class RealmPortals {
     searchRadius: number,
     options: SafeSearchOptions = {},
   ): THREE.Vector3 {
-    const bound = Math.max(0, Math.min(470, terrain.size * 0.5 - 12));
+    const bound = Math.max(0, terrain.size * 0.5 - 30);
     const samples = options.samples ?? 520;
     let bestX = clamp(preferredX, -bound, bound);
     let bestZ = clamp(preferredZ, -bound, bound);
@@ -525,7 +525,7 @@ export class RealmPortals {
       const r = 13 + rand() * 29;
       const x = portal.x + Math.cos(a) * r;
       const z = portal.z + Math.sin(a) * r;
-      if (Math.abs(x) > 470 || Math.abs(z) > 470) continue;
+      if (Math.abs(x) > terrain.size * 0.5 - 30 || Math.abs(z) > terrain.size * 0.5 - 30) continue;
       if (Math.hypot(x - fountain.x, z - fountain.z) < 5) continue;
       if (Math.abs(x - riverCenterX(z)) < 34) continue;
       const y = terrain.heightAt(x, z);
@@ -672,7 +672,7 @@ export class RealmPortals {
       const r = 20 + rand() * 38;
       const x = portal.x + Math.cos(a) * r;
       const z = portal.z + Math.sin(a) * r;
-      if (Math.abs(x) > 470 || Math.abs(z) > 470) continue;
+      if (Math.abs(x) > terrain.size * 0.5 - 30 || Math.abs(z) > terrain.size * 0.5 - 30) continue;
       if (Math.hypot(x - lake.x, z - lake.z) < 17) continue;
       const y = terrain.heightAt(x, z);
       if (y < riverSurfaceY(z) + 1.2) continue;
@@ -742,7 +742,7 @@ export class RealmPortals {
       const r = 16 + rand() * 44;
       const x = portal.x + Math.cos(a) * r;
       const z = portal.z + Math.sin(a) * r;
-      if (Math.abs(x) > 470 || Math.abs(z) > 470) continue;
+      if (Math.abs(x) > terrain.size * 0.5 - 30 || Math.abs(z) > terrain.size * 0.5 - 30) continue;
       if (Math.hypot(x - oasis.x, z - oasis.z) < 10 || insideDune(x, z)) continue;
       const y = terrain.heightAt(x, z);
       const s = 0.8 + rand() * 0.7;

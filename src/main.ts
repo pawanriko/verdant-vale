@@ -171,7 +171,7 @@ async function boot(): Promise<void> {
   // --- Terrain ------------------------------------------------------------
   setProgress(38, 'Sculpting terrain...');
   await paint();
-  const terrain = new Terrain({ size: 1000, resolution: 256, seed: 20261313, detailTexture: groundDetail, rockTexture: rockDetail });
+  const terrain = new Terrain({ size: 2000, resolution: 384, seed: 20261313, detailTexture: groundDetail, rockTexture: rockDetail });
   scene.add(terrain.mesh);
 
   const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
@@ -1255,6 +1255,12 @@ function verifyColliderAlignment(terrain: Terrain, world: RAPIER.World): void {
     [-200, 150],
     [300, 300],
     [-320, -260],
+    [500, 500],
+    [-500, -500],
+    [500, -500],
+    [-500, 500],
+    [850, -850],
+    [-850, 850],
   ];
 
   let maxError = 0;

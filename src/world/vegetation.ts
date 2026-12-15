@@ -23,8 +23,7 @@ interface Placed {
   trunkHeight: number;
 }
 
-const CHUNK = 250; // 4 x 4 chunks across a 1 km map => <= 64 instanced meshes
-const MAP = 512; // half extent of the map (1 km total)
+const CHUNK = 250; // 250 m chunks (8x8 on the 2 km map); visibility is distance-culled
 
 /** Deterministic 32-bit PRNG so the forest is identical across reloads. */
 function mulberry32(seed: number): () => number {
@@ -57,6 +56,10 @@ export class Vegetation {
     rock: [],
   };
 
+  /** Half extent of the streamed chunk grid (terrain.size/2 + 12). */
+  private readonly mapHalf: number;
+  /** Chunks per axis (terrain.size / CHUNK). */
+  private readonly chunksPerAxis: number;
   private readonly colliderChunks = new Map<string, RAPIER.Collider[]>();
   private readonly staticBody: RAPIER.RigidBody;
   private readonly terrain: Terrain;
@@ -72,21 +75,26 @@ export class Vegetation {
 
     this.terrain = terrain;
     this.world = world;
+    this.mapHalf = terrain.size / 2 + 12;
+    this.chunksPerAxis = Math.ceil(terrain.size / CHUNK);
     this.staticBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
 
-    this.scatter(rand, noise, Math.round(8000 * density));
+    // Scatter attempts scale with map area so density (per m²) is unchanged.
+    const areaScale = (terrain.size / 1000) * (terrain.size / 1000);
+    this.scatter(rand, noise, Math.round(8000 * areaScale * density));
     this.buildMeshes();
   }
 
   // ---------------------------------------------------------------- scattering
 
   private scatter(rand: () => number, noise: Noise2D, attempts: number): void {
-    const half = MAP;
+    const half = this.mapHalf;
+    const bound = this.terrain.size / 2 - 20;
 
     for (let i = 0; i < attempts; i++) {
       const x = (rand() * 2 - 1) * half;
       const z = (rand() * 2 - 1) * half;
-      if (Math.abs(x) > 480 || Math.abs(z) > 480) continue;
+      if (Math.abs(x) > bound || Math.abs(z) > bound) continue;
 
       const h = this.terrain.heightAt(x, z);
       if (h > 108) continue; // snow line: nothing grows
@@ -98,8 +106,10 @@ export class Vegetation {
       const toRiver = Math.abs(x - riverCenterX(z));
       const inWater = h < riverSurfaceY(z) + 0.4;
       // Realm biome exclusion: desert is arid (only a few rocks), snow realm sparse.
-      const desert = Math.hypot(x - 220, z - 220) < 165;
-      const snowRealm = Math.hypot(x + 215, z + 215) < 165;
+      // Centres match realms.ts anchors (±500) on the 2 km map.
+      const desert = Math.hypot(x - 500, z - 500) < 165;
+      const snowRealm = Math.hypot(x + 500, z + 500) < 165;
+      const forestDistrict = Math.hypot(x - 500, z + 500) < 260;
       if (desert) {
         if (!inWater && slope > 0.9 && rand() < 0.12) this.add('rock', x, h, z, rand, 0.6, 2.4);
         continue;
@@ -111,8 +121,11 @@ export class Vegetation {
       }
 
       // Forest patchiness: low-frequency noise gates tree density so the world
-      // has groves and clearings instead of an even carpet.
-      const grove = smoothstep(0.05, 0.55, noise.fbm(x * 0.004, z * 0.004, 3));
+      // has groves and clearings instead of an even carpet. The NE forest
+      // district biases the gate fully open (dense woodland).
+      const grove = forestDistrict
+        ? 1
+        : smoothstep(0.05, 0.55, noise.fbm(x * 0.004, z * 0.004, 3));
 
       if (inWater) continue;
 
@@ -209,8 +222,8 @@ export class Vegetation {
     const buckets = new Map<string, Placed[]>();
     for (const kind of Object.keys(this.kinds) as Kind[]) {
       for (const p of this.kinds[kind]) {
-        const cx = Math.floor((p.x + MAP) / CHUNK);
-        const cz = Math.floor((p.z + MAP) / CHUNK);
+        const cx = Math.floor((p.x + this.mapHalf) / CHUNK);
+        const cz = Math.floor((p.z + this.mapHalf) / CHUNK);
         const key = `${kind}|${cx}|${cz}`;
         const bucket = buckets.get(key);
         if (bucket) bucket.push(p);
@@ -257,14 +270,14 @@ export class Vegetation {
     this.swayUniforms.uTime.value = time;
     this.swayUniforms.uWind.value = Math.max(0, Math.min(3, wind));
     for (const item of this.meshes) {
-      const x = item.cx * CHUNK - MAP + CHUNK / 2;
-      const z = item.cz * CHUNK - MAP + CHUNK / 2;
+      const x = item.cx * CHUNK - this.mapHalf + CHUNK / 2;
+      const z = item.cz * CHUNK - this.mapHalf + CHUNK / 2;
       const distance = Math.hypot(x - playerPos.x, z - playerPos.z);
       item.mesh.visible = distance < 650;
       item.mesh.count = Math.ceil(item.count * (distance > 420 ? 0.25 : distance > 280 ? 0.6 : 1));
     }
-    const cx = Math.floor((playerPos.x + MAP) / CHUNK);
-    const cz = Math.floor((playerPos.z + MAP) / CHUNK);
+    const cx = Math.floor((playerPos.x + this.mapHalf) / CHUNK);
+    const cz = Math.floor((playerPos.z + this.mapHalf) / CHUNK);
     const key = `${cx},${cz}`;
     if (key === this.lastChunkKey) return;
     this.lastChunkKey = key;
@@ -275,7 +288,7 @@ export class Vegetation {
       for (let dx = -1; dx <= 1; dx++) {
         const wcx = cx + dx;
         const wcz = cz + dz;
-        if (wcx < 0 || wcz < 0 || wcx > 3 || wcz > 3) continue;
+        if (wcx < 0 || wcz < 0 || wcx >= this.chunksPerAxis || wcz >= this.chunksPerAxis) continue;
         const k = `${wcx},${wcz}`;
         wanted.add(k);
         if (!this.colliderChunks.has(k)) this.addChunkColliders(wcx, wcz, k);
@@ -300,8 +313,8 @@ export class Vegetation {
 
     for (const kind of ['pine', 'broadleaf', 'shrub', 'rock'] as Kind[]) {
       for (const p of this.kinds[kind]) {
-        const pcx = Math.floor((p.x + MAP) / CHUNK);
-        const pcz = Math.floor((p.z + MAP) / CHUNK);
+        const pcx = Math.floor((p.x + this.mapHalf) / CHUNK);
+        const pcz = Math.floor((p.z + this.mapHalf) / CHUNK);
         if (pcx !== cx || pcz !== cz) continue;
         if (kind === 'rock' && p.scale < 0.6) continue; // only tiny pebbles stay walk-through clutter
         const radius = kind === 'shrub' ? 0.85 * p.scale : p.trunkRadius;

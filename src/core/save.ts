@@ -143,15 +143,15 @@ export function decodeProgress(raw: string | null): Progress {
     const waypoint = value.waypoint && typeof value.waypoint === 'object' &&
       Number.isFinite(value.waypoint.x) && Number.isFinite(value.waypoint.z)
       ? {
-        x: Math.min(490, Math.max(-490, value.waypoint.x)),
-        z: Math.min(490, Math.max(-490, value.waypoint.z)),
+        x: Math.min(990, Math.max(-990, value.waypoint.x)),
+        z: Math.min(990, Math.max(-990, value.waypoint.z)),
       } : null;
     const position = value.position && typeof value.position === 'object' &&
       Number.isFinite(value.position.x) && Number.isFinite(value.position.y) && Number.isFinite(value.position.z)
       ? {
-        x: Math.min(490, Math.max(-490, value.position.x)),
+        x: Math.min(990, Math.max(-990, value.position.x)),
         y: Math.min(220, Math.max(-10, value.position.y)),
-        z: Math.min(490, Math.max(-490, value.position.z)),
+        z: Math.min(990, Math.max(-990, value.position.z)),
       } : null;
     return {
       version: 3, rev: nonNegativeInt(value.rev), tasks, lights, cape,

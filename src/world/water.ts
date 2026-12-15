@@ -34,7 +34,7 @@ export class River {
   private static readonly DEEP_NIGHT = new THREE.Color('#081a2b');
   private static readonly SHALLOW_NIGHT = new THREE.Color('#16344d');
 
-  constructor(size = 1000, width = 120, stations = 200) {
+  constructor(size = 2000, width = 120, stations = 400) {
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
@@ -48,8 +48,8 @@ export class River {
 
       positions.push(cx - width * 0.5, y, z);
       positions.push(cx + width * 0.5, y, z);
-      uvs.push(0, t * 24);
-      uvs.push(1, t * 24);
+      uvs.push(0, t * 48);
+      uvs.push(1, t * 48);
     }
 
     for (let i = 0; i < stations; i++) {

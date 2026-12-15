@@ -99,7 +99,8 @@ export class Minimap {
       this.setOpen(false);
       return;
     }
-    this.onWaypoint?.(clamp(worldX, -490, 490), clamp(worldZ, -490, 490));
+    const wb = this.terrainSize * 0.5 - 10;
+    this.onWaypoint?.(clamp(worldX, -wb, wb), clamp(worldZ, -wb, wb));
   };
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if ((event.key === 'Escape' || event.code === 'Escape') && this.openFull) {
@@ -316,9 +317,11 @@ export class Minimap {
         else if (h < waterY + 2 && Math.abs(wx - riverX) < 60) { hue = 42; sat = 28; light = 42; }
 
         // Realm colour-coding: desert sand, snow blue-white, floating teal.
-        const desert = smooth(210, 95, Math.hypot(wx - 220, wz - 220));
-        const snowRealm = smooth(210, 95, Math.hypot(wx + 215, wz + 215));
-        const floatingRealm = smooth(170, 70, Math.hypot(wx + 215, wz - 215));
+        // Centres match realms.ts anchors (±500) on the 2 km map.
+        const desert = smooth(210, 95, Math.hypot(wx - 500, wz - 500));
+        const snowRealm = smooth(210, 95, Math.hypot(wx + 500, wz + 500));
+        const floatingRealm = smooth(170, 70, Math.hypot(wx + 500, wz - 500));
+        const forestRealm = smooth(260, 110, Math.hypot(wx - 500, wz + 500));
         const riverKeep = (1 - smooth(18, 52, Math.abs(wx - riverX))) * (1 - smooth(waterY + 0.5, waterY + 4, h));
         if (desert > 0) {
           const t = desert * (1 - riverKeep);
@@ -331,6 +334,10 @@ export class Minimap {
         if (floatingRealm > 0) {
           const t = floatingRealm * 0.7;
           hue = mix(hue, 165, t); sat = mix(sat, 22, t); light = mix(light, 42 + Math.max(0, h) * 0.15, t);
+        }
+        if (forestRealm > 0) {
+          const t = forestRealm * (1 - riverKeep) * 0.7;
+          hue = mix(hue, 128, t); sat = mix(sat, 30, t); light = mix(light, 30, t);
         }
 
         light = Math.min(74, Math.max(16, light));
@@ -366,14 +373,14 @@ export class Minimap {
     ctx.stroke();
   }
 
-  /** Grid lines + axis labels every 100 m between -500 and +500 (for size 1000). */
+  /** Grid lines + axis labels every 200 m across the full world extent. */
   private paintGrid(ctx: CanvasRenderingContext2D, size: number): void {
     const world = this.terrainSize;
     const half = world * 0.5;
     ctx.strokeStyle = 'rgba(12, 32, 22, 0.28)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let w = -half; w <= half; w += 100) {
+    for (let w = -half; w <= half; w += 200) {
       const p = (w / world + 0.5) * size;
       ctx.moveTo(p, 0);
       ctx.lineTo(p, size);
@@ -386,7 +393,7 @@ export class Minimap {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.strokeStyle = 'rgba(10, 25, 18, 0.85)';
     ctx.lineWidth = 3;
-    for (let w = -half; w <= half; w += 100) {
+    for (let w = -half; w <= half; w += 200) {
       const label = String(Math.round(w));
       const p = (w / world + 0.5) * size;
       const topX = Math.min(Math.max(p, 18), size - 18);
