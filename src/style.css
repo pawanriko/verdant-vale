@@ -176,12 +176,6 @@ body.locked #hint {
   }
 }
 
-.lil-gui.root {
-  --background-color: rgba(10, 20, 14, 0.88);
-  --widget-color: #24382a;
-  --font-size: 11px;
-}
-
 .visually-hidden {
   position: absolute !important;
   width: 1px; height: 1px;
@@ -475,8 +469,7 @@ body.at-home #hint,
 body.at-home #hud-compass,
 body.at-home #hud-fps,
 body.at-home .bag-button,
-body.at-home .photo-button,
-body.at-home .lil-gui.root { display: none !important; }
+body.at-home .photo-button { display: none !important; }
 body.touch-mode .photo-button { display: none; }
 body:has(#full-map:not([hidden])) .touch-controls { display: none !important; }
 #journey-hud, #area-name, #objective, #light-count, .settings-button, .home-button, .bag-button, #hud-compass, #hud-fps, #minimap { transition: opacity .6s ease; }
