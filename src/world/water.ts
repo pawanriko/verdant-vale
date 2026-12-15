@@ -27,6 +27,12 @@ export class River {
 
   private static readonly SKY_NIGHT = new THREE.Color('#16283f');
   private static readonly SKY_DAY = new THREE.Color('#79aee0');
+  private static readonly DEEP_DAY = new THREE.Color('#0e4d7a');
+  private static readonly SHALLOW_DAY = new THREE.Color('#3b8ab5');
+  private static readonly DEEP_SUNSET = new THREE.Color('#5a4a3f');
+  private static readonly SHALLOW_SUNSET = new THREE.Color('#c89a63');
+  private static readonly DEEP_NIGHT = new THREE.Color('#081a2b');
+  private static readonly SHALLOW_NIGHT = new THREE.Color('#16344d');
 
   constructor(size = 1000, width = 120, stations = 200) {
     const positions: number[] = [];
@@ -124,7 +130,9 @@ export class River {
           // Distance to the meander centreline drives both the bank fade and
           // the depth tint, so the ribbon clips itself against the banks.
           float dx = abs(vWorld.x - riverCenterX(vWorld.z));
-          float shore = 1.0 - smoothstep(${(RIVER_HALF_WIDTH - 7).toFixed(1)}, ${(RIVER_HALF_WIDTH + 1).toFixed(1)}, dx);
+          // Soft bank edge: fade over a wider band so water meets shore gently.
+          float shore = 1.0 - smoothstep(${(RIVER_HALF_WIDTH - 10.5).toFixed(1)}, ${(RIVER_HALF_WIDTH - 0.8).toFixed(1)}, dx);
+          shore = pow(shore, 1.35);
           if (shore <= 0.01) discard;
 
           // Two flow-scrolled detail layers move downstream (+z with vUv.y),
@@ -141,13 +149,12 @@ export class River {
 
           float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.2);
 
-          // Deep at the centreline, shallow at the banks. Clear blue by day:
-          // the base colours are blue (never tan/green), and the fresnel
-          // reflection follows the sky (blue day / golden dusk / dark night
-          // via uSky, computed on the CPU), not the warm fog colour.
+          // Deep at the centreline, shallow at the banks. Base water colours
+          // are driven by time-of-day on the CPU: clear blue day, golden
+          // sunset tint, dark night. Fresnel follows sky (blue/golden/dark).
           float depthMix = 1.0 - smoothstep(2.0, 16.0, dx);
           vec3 color = mix(uShallow, uDeep, depthMix);
-          color = mix(color, uSky, fresnel * 0.45);
+          color = mix(color, uSky, fresnel * (0.28 + uDayness * 0.22));
           color *= uLight;
 
           vec3 halfVec = normalize(viewDir + uSunDir);
@@ -160,16 +167,16 @@ export class River {
           color += vec3(0.75, 0.88, 0.9) * streak * 0.07 * depthMix * uLight;
 
           // Animated foam where the current meets the banks (lit, never glowing).
-          float foamBand = smoothstep(${(RIVER_HALF_WIDTH - 5).toFixed(1)}, ${(RIVER_HALF_WIDTH - 1.2).toFixed(1)}, dx)
-            * (1.0 - smoothstep(${(RIVER_HALF_WIDTH - 0.4).toFixed(1)}, ${(RIVER_HALF_WIDTH + 0.8).toFixed(1)}, dx));
+          float foamBand = smoothstep(${(RIVER_HALF_WIDTH - 6.5).toFixed(1)}, ${(RIVER_HALF_WIDTH - 2.2).toFixed(1)}, dx)
+            * (1.0 - smoothstep(${(RIVER_HALF_WIDTH - 1.5).toFixed(1)}, ${(RIVER_HALF_WIDTH - 0.2).toFixed(1)}, dx));
           float foamNoise = 0.5 + 0.5 * sin(vUv.y * 9.0 - uTime * 4.2 + sin(dx * 2.4 + uTime * 1.3) * 2.4);
           float foam = foamBand * smoothstep(0.45, 0.9, foamNoise);
-          color += vec3(0.92, 0.97, 0.98) * foam * 0.4 * uLight * (0.25 + 0.75 * uDayness);
+          color += vec3(0.92, 0.97, 0.98) * foam * 0.28 * uLight * (0.25 + 0.75 * uDayness);
 
           float dist = length(cameraPosition - vWorld);
           color = mix(color, uFogColor, smoothstep(uFogNear, uFogFar, dist));
 
-          float alpha = mix(0.72, 0.94, depthMix) * shore * mix(0.8, 1.0, fresnel);
+          float alpha = mix(0.56, 0.9, depthMix) * shore * mix(0.78, 1.0, fresnel);
 
           gl_FragColor = vec4(color, alpha);
 
@@ -193,16 +200,20 @@ export class River {
       const clamped = Math.max(0.05, intensity);
       this.uniforms.uLight.value.copy(lightColor).multiplyScalar(clamped);
       this.uniforms.uSunColor.value.copy(lightColor).multiplyScalar(clamped * 0.8);
-      // Sky reflection colour by time of day: dark blue at night, clear sky
-      // blue by day, blended toward the warm sun colour at low sun angles
-      // (golden sunset). uDayness also drives foam/streak brightness.
+      // Time-of-day water response: clear blue day, warm golden sunset,
+      // dark desaturated night. Sky reflection follows the same arc.
       const dayness = Math.min(1, Math.max(0, (intensity - 0.35) / 0.75));
       this.uniforms.uDayness.value = dayness;
       const sky = this.uniforms.uSky.value;
       sky.copy(River.SKY_NIGHT).lerp(River.SKY_DAY, dayness);
+      this.uniforms.uDeep.value.copy(River.DEEP_NIGHT).lerp(River.DEEP_DAY, dayness);
+      this.uniforms.uShallow.value.copy(River.SHALLOW_NIGHT).lerp(River.SHALLOW_DAY, dayness);
       if (lightDir) {
         const dusk = Math.min(1, Math.max(0, 1 - Math.abs(lightDir.y - 0.25) / 0.25)) * dayness;
         sky.lerp(lightColor, dusk * 0.55);
+        this.uniforms.uDeep.value.lerp(River.DEEP_SUNSET, dusk * 0.55);
+        this.uniforms.uShallow.value.lerp(River.SHALLOW_SUNSET, dusk * 0.72);
+        this.uniforms.uSunColor.value.lerp(new THREE.Color('#ffcc88'), dusk * 0.35);
       }
     }
     if (lightDir) this.uniforms.uSunDir.value.copy(lightDir);
