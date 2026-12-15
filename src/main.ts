@@ -186,7 +186,9 @@ async function boot(): Promise<void> {
 
   setProgress(68, 'Planting the valley...');
   await paint();
-  const vegetation = new Vegetation(terrain, world, { density: 1 });
+  const vegetation = new Vegetation(terrain, world, {
+    density: prefs.quality === 'balanced' ? 0.55 : prefs.quality === 'ultra' ? 1.25 : 1,
+  });
   scene.add(vegetation.group);
   const terrainMaterial = (terrain.mesh.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
   const vegetationMaterials = new Set<THREE.MeshStandardMaterial>();
@@ -464,6 +466,12 @@ async function boot(): Promise<void> {
       id: `realm:${realm.id}`, fastTravel: false,
       x: realm.portalPosition.x, z: realm.portalPosition.z,
       label: `${realm.name} portal`, color: '#9be7ff', active: false,
+    })),
+    ...exploration.landmarkPositions.map((p, i) => ({
+      id: exploration.landmarkIds[i], fastTravel: false,
+      x: p.x, z: p.z,
+      label: ({ 'giant-tree': 'Great Tree', 'castle-spires': 'Castle Spires', 'broken-obelisks': 'Broken Obelisks', 'sky-crystals': 'Sky Crystals' } as Record<string, string>)[exploration.landmarkIds[i]] ?? exploration.landmarkIds[i],
+      color: '#c3a6ff', active: false,
     })),
     spiritMarker,
     waypointMarker,

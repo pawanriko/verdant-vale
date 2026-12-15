@@ -294,6 +294,10 @@ export class Exploration {
   readonly notes: ExplorationPOI[] = [];
   readonly loot: ExplorationPOI[] = [];
   readonly raceRings: THREE.Vector3[] = [];
+  /** Outer-region landmarks on the 2 km map (giant tree, castle spires, …). */
+  readonly landmarkPositions: THREE.Vector3[] = [];
+  readonly landmarkIds: string[] = [];
+  private readonly landmarkToasts: string[] = [];
   readonly villagePosition = new THREE.Vector3();
   readonly cavePosition = new THREE.Vector3();
 
@@ -405,6 +409,40 @@ export class Exploration {
       reserved.push(found);
     }
 
+    // Outer-region shrines (appended ids shrine-5..8; existing ids unchanged
+    // so saves stay valid). One in each far district of the 2 km map.
+    const outerShrineAnchors = [
+      { x: 620, z: -620 },   // NE forest district
+      { x: -620, z: -620 },  // NW snow district
+      { x: 620, z: 620 },    // SE desert district
+      { x: -620, z: 620 },   // SW sky approach
+    ];
+    for (let i = 0; i < outerShrineAnchors.length; i++) {
+      const a = outerShrineAnchors[i];
+      const found = this.findSpot(a.x, a.z, {
+        radius: 70, minRiverDist: 34, maxSlope: 2.6, avoid: reserved, avoidDist: 36, attempts: 160,
+      });
+      this.shrines.push({ id: `shrine-${5 + i}`, position: found });
+      reserved.push(found);
+    }
+
+    // Far-visible landmarks anchoring each outer district.
+    const landmarkAnchors = [
+      { id: 'giant-tree', x: 545, z: -545, toast: 'The Great Tree of the NE forest.' },
+      { id: 'castle-spires', x: -555, z: -555, toast: 'Castle spires above Frostmere.' },
+      { id: 'broken-obelisks', x: 555, z: 555, toast: 'Broken obelisks in the dunes.' },
+      { id: 'sky-crystals', x: -555, z: 555, toast: 'Sky crystals humming in the SW.' },
+    ];
+    for (const lm of landmarkAnchors) {
+      const found = this.findSpot(lm.x, lm.z, {
+        radius: 55, minRiverDist: 34, maxSlope: 3.2, avoid: reserved, avoidDist: 30, attempts: 150,
+      });
+      this.landmarkPositions.push(found);
+      this.landmarkIds.push(lm.id);
+      this.landmarkToasts.push(lm.toast);
+      reserved.push(found);
+    }
+
     // Lore notes closer in, along likely walking lines.
     const noteAnchors = [
       { angle: 1.1, dist: 55 }, { angle: 2.4, dist: 120 }, { angle: 3.8, dist: 70 }, { angle: 5.1, dist: 150 },
@@ -495,6 +533,16 @@ export class Exploration {
       lootReserved.push(found);
     }
 
+    // Outer loot tucked by the new shrines (ids loot-10..13, appended safely).
+    for (let i = 0; i < 4; i++) {
+      const anchor = this.shrines[5 + i].position;
+      const found = this.findSpot(anchor.x + 7, anchor.z - 5, {
+        radius: 9, minRiverDist: 30, maxSlope: 3.5, avoid: lootReserved, avoidDist: 11, attempts: 80,
+      });
+      this.loot.push({ id: `loot-${10 + i}`, position: found });
+      lootReserved.push(found);
+    }
+
     // ---- Build geometry. All static dressing goes into one merged mesh.
     const staticParts: THREE.BufferGeometry[] = [];
     this.buildVillage(staticParts, rng);
@@ -503,6 +551,7 @@ export class Exploration {
     this.buildRuins(staticParts, rng);
     this.buildMurals(staticParts);
     this.buildCave(staticParts, rng);
+    this.buildLandmarks(staticParts);
     this.buildDock(staticParts);
 
     const staticGeo = mergeGeometries(staticParts, false);
@@ -646,6 +695,12 @@ export class Exploration {
         const dx = px - p.x;
         const dz = pz - p.z;
         if (dx * dx + dz * dz < 100 && Math.abs(py - p.y) <= 6) this.discover(this.muralIds[i], 'An old mural — stories in stone.');
+      }
+      for (let i = 0; i < this.landmarkPositions.length; i++) {
+        const p = this.landmarkPositions[i];
+        const dx = px - p.x;
+        const dz = pz - p.z;
+        if (dx * dx + dz * dz < 144 && Math.abs(py - p.y) <= 8) this.discover(this.landmarkIds[i], this.landmarkToasts[i]);
       }
     }
 
@@ -891,6 +946,69 @@ export class Exploration {
   }
 
   // ------------------------------------------------------------------ builders
+
+  /** Far-visible landmark silhouettes anchoring the four outer districts. */
+  private buildLandmarks(parts: THREE.BufferGeometry[]): void {
+    for (let i = 0; i < this.landmarkPositions.length; i++) {
+      const pos = this.landmarkPositions[i];
+      const id = this.landmarkIds[i];
+      if (id === 'giant-tree') {
+        this.addLocalPart(parts, new THREE.CylinderGeometry(1.7, 3.4, 27, 9), '#5a4632', pos, 0, 0, 13.5, 0);
+        for (let k = 0; k < 5; k++) {
+          const a = (k / 5) * Math.PI * 2;
+          const root = new THREE.DodecahedronGeometry(2.4, 0);
+          root.scale(1, 0.55, 1);
+          this.addLocalPart(parts, root, '#6b543c', pos, 0, Math.cos(a) * 3.4, 0.8, Math.sin(a) * 3.4, a);
+        }
+        const canopy1 = new THREE.IcosahedronGeometry(1, 1); canopy1.scale(15, 7.5, 15);
+        this.addLocalPart(parts, canopy1, '#3f6b3a', pos, 0, 0, 31, 0);
+        const canopy2 = new THREE.IcosahedronGeometry(1, 1); canopy2.scale(10, 6, 10);
+        this.addLocalPart(parts, canopy2, '#4c7a42', pos, 0, 8, 36, -4);
+        const canopy3 = new THREE.IcosahedronGeometry(1, 1); canopy3.scale(9, 5.5, 9);
+        this.addLocalPart(parts, canopy3, '#38603a', pos, 0, -9, 35, 5);
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + 0.4;
+          this.addLocalPart(parts, new THREE.OctahedronGeometry(0.45, 0), '#ffd98a', pos, 0, Math.cos(a) * 6.5, 21 + (k % 2) * 3, Math.sin(a) * 6.5, a);
+        }
+        this.addCylinderCollider(pos.x, pos.y + 8, pos.z, 8, 2.6);
+      } else if (id === 'castle-spires') {
+        this.addLocalPart(parts, new THREE.BoxGeometry(11, 17, 11), '#9aa3ad', pos, 0.4, 0, 8.5, 0, 0.4);
+        for (const [ox, oz] of [[-7, -7], [7, -7], [-7, 7], [7, 7]] as const) {
+          this.addLocalPart(parts, new THREE.CylinderGeometry(2.1, 2.5, 23, 8), '#aab4bf', pos, 0, ox, 11.5, oz);
+          this.addLocalPart(parts, new THREE.ConeGeometry(3.1, 8, 8), '#5d6f83', pos, 0, ox, 27, oz);
+        }
+        this.addLocalPart(parts, new THREE.ConeGeometry(4.2, 10, 8), '#54677d', pos, 0, 0, 21.5, 0);
+        this.addLocalPart(parts, new THREE.BoxGeometry(18, 5, 2), '#8b95a1', pos, 0.4, 0, 2.5, 10, 0.4);
+        this.addCylinderCollider(pos.x, pos.y + 8, pos.z, 8, 6.5);
+      } else if (id === 'broken-obelisks') {
+        const specs = [
+          { x: 0, z: 0, h: 15, c: '#c9a86f', rz: 0.16 },
+          { x: 7, z: 3, h: 10, c: '#bd9c64', rz: -0.1 },
+          { x: -6, z: 5, h: 7.5, c: '#d3b47e', rz: 0.28 },
+          { x: 3, z: -7, h: 5, c: '#c9a86f', rz: -0.35 },
+        ];
+        for (const s of specs) {
+          this.addLocalPart(parts, new THREE.BoxGeometry(2.3, s.h, 2.3), s.c, pos, 0, s.x, s.h / 2 - 0.8, s.z, s.x, 0, s.rz);
+          this.addLocalPart(parts, new THREE.CylinderGeometry(2.4, 2.9, 1.1, 6), '#a98a5a', pos, 0, s.x, 0.4, s.z);
+        }
+        this.addCylinderCollider(pos.x, pos.y + 5, pos.z, 5, 2.2);
+      } else if (id === 'sky-crystals') {
+        this.addLocalPart(parts, new THREE.CylinderGeometry(5, 7, 2.2, 7), '#7a6a9a', pos, 0, 0, 1, 0);
+        const specs = [
+          { x: 0, z: 0, s: 1.25, c: '#b18fe0', ly: 7 },
+          { x: 5, z: 2, s: 0.85, c: '#8ecbff', ly: 5 },
+          { x: -4.5, z: 3, s: 0.7, c: '#c3a6ff', ly: 4 },
+          { x: 2, z: -5, s: 0.6, c: '#b18fe0', ly: 3.5 },
+        ];
+        for (const s of specs) {
+          const cry = new THREE.OctahedronGeometry(1.6, 0);
+          cry.scale(1, 3.1, 1);
+          this.addLocalPart(parts, cry, s.c, pos, 0, s.x, s.ly, s.z, s.x * 1.3);
+        }
+        this.addCylinderCollider(pos.x, pos.y + 3, pos.z, 3, 3.4);
+      }
+    }
+  }
 
   private buildShrines(parts: THREE.BufferGeometry[], litShrines: ReadonlySet<string>): void {
     const crystalGeo = new THREE.OctahedronGeometry(0.55, 0);
@@ -1241,7 +1359,7 @@ export class Exploration {
 
     for (let i = 0; i < this.loot.length; i++) {
       const poi = this.loot[i];
-      const kind = LOOT_KINDS[i];
+      const kind = LOOT_KINDS[i % LOOT_KINDS.length];
       const mesh = new THREE.Mesh(geometries[kind], materials[kind]);
       mesh.name = poi.id;
       const baseY = poi.position.y + 1.05;
