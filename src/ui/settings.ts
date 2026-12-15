@@ -47,7 +47,7 @@ export class Settings {
     this.dialog.innerHTML = `
       <div class="settings-head"><h2>Settings</h2><small>Android landscape recommended</small></div>
       <section><h3>Display & performance</h3>
-        <label>Graphics preset <select id="quality"><option value="balanced">Balanced</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
+        <label>Graphics preset <select id="quality"><option value="economy">Low</option><option value="balanced">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
         <label>Frame rate limit <select id="fpsLimit"><option value="0">Display</option><option value="60">60 FPS</option><option value="90">90 FPS</option><option value="120">120 FPS</option><option value="144">144 FPS</option></select></label>
         <label>Render resolution <span><input id="renderScale" type="range" min="60" max="125" step="5"> <output id="renderScaleValue"></output></span></label>
         <label><input id="adaptive" type="checkbox"> Adaptive resolution</label>
@@ -249,8 +249,8 @@ export class Settings {
     setCheck('#effects', prefs.effects);
     // Bloom is definitionally off on Balanced (it bypasses the post chain for
     // weaker phones), so its controls are disabled there instead of looking dead.
-    q<HTMLInputElement>('#bloom').disabled = prefs.quality === 'balanced';
-    q<HTMLInputElement>('#effects').disabled = prefs.quality === 'balanced';
+    q<HTMLInputElement>('#bloom').disabled = ['balanced','economy'].includes(prefs.quality);
+    q<HTMLInputElement>('#effects').disabled = ['balanced','economy'].includes(prefs.quality);
     setRange('#bloom', Math.round(prefs.bloomStrength * 100));
     setSelect('#grade', prefs.grade);
     setSelect('#weather', prefs.weatherMode);

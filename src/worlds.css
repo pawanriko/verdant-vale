@@ -1,0 +1,16 @@
+#game { filter: saturate(1.12) contrast(1.04); transition: filter 1.8s ease; }
+body.restored #game { filter:saturate(1.34) contrast(1.08) }
+#full-map-panel {display:grid;grid-template-columns:auto minmax(145px,24vw);column-gap:14px}
+#full-map-panel > :first-child {grid-column:1/-1}
+#full-map-panel canvas {width:min(56vw, 720px, calc(100dvh - 120px))!important}
+#worlds {display:flex;flex-direction:column;gap:5px;max-height:calc(100dvh - 115px);overflow:auto}
+#worlds button {text-align:left;font:500 clamp(12px,1.5vw,16px)/1.25 system-ui;color:#ffedbd;min-height:44px;padding:6px 12px;border:1px solid #ebd39270;border-radius:10px;background:#55796845}
+#worlds button:disabled {color:#c9d0cd;background:#173331;border-color:#cccccc22}
+#worlds button[aria-current=true] {background:#91692766;color:#ffdc85}
+#rotate {display:none}
+@media (orientation:portrait) {
+  #rotate {display:grid;place-content:center;justify-items:center;gap:18px;position:fixed;inset:0;z-index:10000;background:radial-gradient(ellipse at top,#265d51,#0e211e);color:#ffe6aa;font:22px Georgia;text-align:center}
+  #rotate img {width:112px;border-radius:26px}
+  dialog[open] {visibility:hidden}
+  dialog::backdrop {background:transparent}
+}

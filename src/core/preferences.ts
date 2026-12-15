@@ -1,4 +1,4 @@
-export type QualityPreset = 'balanced' | 'high' | 'ultra';
+export type QualityPreset = 'economy' | 'balanced' | 'high' | 'ultra';
 export type ColorGrade = 'natural' | 'golden' | 'vivid' | 'dusk' | 'mono';
 export type WeatherMode = 'auto' | 'clear' | 'cloudy' | 'rain' | 'fog' | 'snow' | 'thunderstorm';
 export type FpsLimit = 0 | 60 | 90 | 120 | 144;
@@ -44,7 +44,7 @@ const LEGACY_KEY = 'verdant-vale-settings';
 export function defaultPreferences(): AndroidPreferences {
   const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
   return {
-    quality: coarse ? 'balanced' : 'high',
+    quality: coarse ? (navigator.hardwareConcurrency <= 4 ? 'economy' : 'balanced') : 'high',
     fpsLimit: coarse ? 120 : 0,
     renderScale: coarse ? 0.85 : 1,
     adaptiveResolution: true,
@@ -90,7 +90,7 @@ export function decodePreferences(raw: string | null): AndroidPreferences {
   if (!data || typeof data !== 'object') return prefs;
   const value = data as Record<string, unknown>;
   const legacyQuality = value.quality === 'low' ? 'balanced' : value.quality === 'high' ? 'high' : value.quality;
-  prefs.quality = oneOf(legacyQuality, ['balanced', 'high', 'ultra'], prefs.quality);
+  prefs.quality = oneOf(legacyQuality, ['economy','balanced', 'high', 'ultra'], prefs.quality);
   const fps = value.fpsLimit;
   prefs.fpsLimit = fps === 60 || fps === 90 || fps === 120 || fps === 144 || fps === 0 ? fps : prefs.fpsLimit;
   prefs.renderScale = number(value.renderScale, 0.6, 1.25, prefs.renderScale);

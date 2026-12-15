@@ -34,6 +34,10 @@ import { AssetLoader } from './world/asset-loader.ts';
 import { ASSET_MANIFEST, AMBIENT_ASSET_IDS, CRITICAL_ASSET_IDS } from './world/asset-manifest.ts';
 import { App } from '@capacitor/app';
 import './style.css';
+import './worlds.css';
+import { SaveStore, travel, WORLDS } from './core/save.ts';
+import { WindGate } from './world/wind-gate.ts';
+import { Biome } from './world/biomes.ts';
 
 const FIXED_DT = 1 / 60;
 const MAX_STEPS = 5;
@@ -78,6 +82,11 @@ async function boot(): Promise<void> {
   const flightLabel = document.querySelector<HTMLElement>('#flight-label')!;
   const preferenceStore = new PreferenceStore();
   const prefs = preferenceStore.prefs;
+  const save = new SaveStore();
+  const progress = save.progress;
+  const biomeIndex = progress.thread.world;
+  const low = () => prefs.quality === 'economy' || prefs.quality === 'balanced';
+  const portrait = matchMedia('(orientation:portrait)');
   const frameLimiter = new FrameLimiter(prefs.fpsLimit);
   let adaptiveScale = 1;
   let wasTimeLocked = prefs.lockTime;
@@ -171,13 +180,19 @@ async function boot(): Promise<void> {
   });
 
   // --- Terrain ------------------------------------------------------------
-  setProgress(38, 'Sculpting terrain...');
+  setProgress(38, `Sculpting ${WORLDS[biomeIndex]}...`);
   await paint();
-  const terrain = new Terrain({ size: 2000, resolution: 384, seed: 20261313, detailTexture: groundDetail, rockTexture: rockDetail });
+  const seed = 20261313 + biomeIndex * 7919;
+  const noise = biomeIndex ? new (await import('fastnoise-lite')).default(seed) : null;
+  const terrain = new Terrain({ size: 2000, resolution: 384, seed, detailTexture: groundDetail, rockTexture: rockDetail,
+    normalTexture: assets.getTexture('terrain-normal'),
+    relief: noise ? (x,z) => noise.GetNoise(x*.6,z*.6)*[0,6,12,18,9][biomeIndex] : undefined });
   scene.add(terrain.mesh);
 
   const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
   world.createCollider(terrain.colliderDesc(), groundBody);
+  // Probe just the heightfield, before ice, rooftops and floating islands can intercept rays.
+  verifyColliderAlignment(terrain, world);
 
   // --- World dressing ------------------------------------------------------
   setProgress(52, 'Carving the river...');
@@ -186,10 +201,11 @@ async function boot(): Promise<void> {
   scene.add(river.mesh);
   river.update(0, scene.fog as THREE.Fog);
 
-  setProgress(68, 'Planting the valley...');
+  setProgress(68, `Planting ${WORLDS[biomeIndex]}...`);
   await paint();
   const vegetation = new Vegetation(terrain, world, {
-    density: prefs.quality === 'balanced' ? 0.55 : prefs.quality === 'ultra' ? 1.25 : 1,
+    biomeIndex,
+    density: low() ? 0.55 : prefs.quality === 'ultra' ? 1.25 : 1,
   });
   scene.add(vegetation.group);
   const terrainMaterial = (terrain.mesh.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
@@ -206,8 +222,9 @@ async function boot(): Promise<void> {
 
   setProgress(80, 'Growing grass...');
   await paint();
-  let grassTier: 'low' | 'high' | 'ultra' = prefs.quality === 'balanced' ? 'low' : prefs.quality === 'ultra' ? 'ultra' : 'high';
+  let grassTier: 'low' | 'high' | 'ultra' = low() ? 'low' : prefs.quality === 'ultra' ? 'ultra' : 'high';
   let grass = new GrassField(terrain, {
+    biomeIndex,
     quality: grassTier,
     radius: grassTier === 'low' ? 24 : grassTier === 'ultra' ? 36 : 30,
     tufts: grassTier === 'low' ? 3500 : grassTier === 'ultra' ? 12000 : 8000,
@@ -229,15 +246,15 @@ async function boot(): Promise<void> {
   const traveller = new Traveller();
   scene.add(traveller.group);
   const player = new Player(world, spawn, traveller.group);
-  const journey = new Journey(scene, terrain, player, traveller, bursts);
+  const journey = new Journey(scene, terrain, player, traveller, bursts, save);
   const journeyHud = new JourneyHud();
   const sound = new Soundscape();
+  sound.chapter = biomeIndex;
   void ambientLoad.then(() => {
     // Actually play the streamed loops (gesture-gated inside the soundscape).
     sound.setAmbientLoop('wind-loop', assets.getAudio('wind-loop'), 0.14);
     sound.setAmbientLoop('water-loop', assets.getAudio('water-loop'), 0.0);
   });
-  const progress = journey.save.progress;
   const baseTuning = { ...player.tuning };
   let recentDiscovery = 0;
   let mountedAnimal: GrazerState | null = null;
@@ -278,6 +295,7 @@ async function boot(): Promise<void> {
   applyTalents();
   player.airDashCharges = Math.floor(progress.xp / 300) + 1 >= 3 ? 2 : 1;
   journey.save.onAdopt = () => {
+    if (progress.thread.world !== biomeIndex) { location.reload(); return; }
     journey.applyProfile();
     applyTalents();
     player.airDashCharges = Math.floor(progress.xp / 300) + 1 >= 3 ? 2 : 1;
@@ -382,7 +400,7 @@ async function boot(): Promise<void> {
   const realms = new RealmPortals(scene, terrain, world, groundBody);
   // Real GLB prop (original stone lantern, loaded via the asset pipeline):
   // clones ring the valley portal spawn. Optional at runtime if missing.
-  const lanternGltf = assets.getGLTF('stone-lantern-meshopt') ?? assets.getGLTF('stone-lantern');
+  const lanternGltf = assets.getGLTF('stone-lantern-meshopt');
   if (lanternGltf) {
     const valleySpawn = realms.definitions[0].spawnPosition;
     for (let i = 0; i < 4; i++) {
@@ -465,6 +483,27 @@ async function boot(): Promise<void> {
     },
   });
   const minimap = new Minimap(terrain);
+  document.querySelector('#full-map-title')!.textContent=WORLDS[biomeIndex]+' · N ↑';
+  document.querySelector('#journey-hud .eyebrow')!.textContent=WORLDS[biomeIndex];
+  const biome = new Biome(scene, terrain, world, biomeIndex);
+  let transferring = false;
+  const changeWorld = (n:number) => {
+    if (transferring || gameState !== 'playing' || n===biomeIndex) return;
+    persistPosition();
+    if (!travel(progress,n)) return;
+    transferring = true;
+    save.persist();
+    if (!save.available || progress.thread.world !== n) {
+      if (progress.thread.world === n) travel(progress,biomeIndex);
+      transferring=false;
+      journey.showMessage('The Wind Map could not be saved. Free some storage to travel.');
+      return;
+    }
+    sessionStorage.setItem('wind-arrival','1');
+    location.reload();
+  };
+  const gate = new WindGate(scene,terrain,biomeIndex === 4 ? biome.islands.at(-1)! :
+    exploration.landmarkPositions[[0,2,3,1][biomeIndex]],progress,changeWorld);
   await paint();
   const spiritMarker: MapMarker = {
     x: journey.spiritPosition.x, z: journey.spiritPosition.z,
@@ -499,6 +538,8 @@ async function boot(): Promise<void> {
     })),
     spiritMarker,
     waypointMarker,
+    gate.marker,
+    ...exploration.shrines.map(({position,id})=>({id,x:position.x,z:position.z,label:'Shrine',color:'#ffe1ae',fastTravel:progress.shrines.includes(id)})),
   ];
   minimap.onWaypoint = (x, z) => {
     progress.waypoint = { x, z };
@@ -515,7 +556,11 @@ async function boot(): Promise<void> {
     if (!marker.fastTravel || !marker.id) return;
     mountedAnimal = null;
     exploration.cancelBoating();
-    if (marker.id.startsWith('realm:')) {
+    if (marker.id === 'gate' || marker.id.startsWith('shrine-')) {
+      const z=marker.z+3;
+      player.teleport(marker.x,(marker.id==='gate'?gate.position.y:terrain.heightAt(marker.x,z))+1.5,z);
+      camRig.snap(player.position,world,player.collider);
+    } else if (marker.id.startsWith('realm:')) {
       realms.travelTo(marker.id.slice(6) as RealmId, player);
       journey.showMessage(`Fast travel · ${currentRealm.name}`);
     } else {
@@ -557,24 +602,25 @@ async function boot(): Promise<void> {
   const input = new Input(canvas);
   const frameStats = new FrameStats();
   const applyPixelRatio = () => {
-    const cap = prefs.quality === 'balanced' ? 1 : prefs.quality === 'ultra' ? 2 : 1.5;
+    const cap = prefs.quality === 'economy' ? .75 : prefs.quality === 'balanced' ? 1 : prefs.quality === 'ultra' ? 2 : 1.5;
     const ratio = Math.min(2.25, Math.min(window.devicePixelRatio, cap) * prefs.renderScale * adaptiveScale);
     renderer.setPixelRatio(Math.max(0.5, ratio));
     post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
   };
   const applyPreferences = (next: AndroidPreferences) => {
     prefs.quality = next.quality;
-    const tier: 'low' | 'high' | 'ultra' = next.quality === 'balanced' ? 'low' : next.quality === 'ultra' ? 'ultra' : 'high';
+    const tier: 'low' | 'high' | 'ultra' = low() ? 'low' : next.quality === 'ultra' ? 'ultra' : 'high';
     terrain.setQuality(tier);
     // View distance by quality: fog range scales so far landmarks read on
     // capable devices without paying for them on weaker ones.
-    skyCycle.setFogScale(next.quality === 'balanced' ? 0.78 : next.quality === 'ultra' ? 1.35 : 1);
+    skyCycle.setFogScale(next.quality === 'economy' ? .55 : next.quality === 'balanced' ? 0.78 : next.quality === 'ultra' ? 1.35 : 1);
     if (tier !== grassTier) {
       grass.mesh.removeFromParent();
       grass.mesh.geometry.dispose();
       (grass.mesh.material as THREE.ShaderMaterial).uniforms.uMap.value.dispose();
       (grass.mesh.material as THREE.Material).dispose();
       grass = new GrassField(terrain, {
+        biomeIndex,
         quality: tier,
         radius: tier === 'low' ? 24 : tier === 'ultra' ? 36 : 30,
         tufts: tier === 'low' ? 3500 : tier === 'ultra' ? 12000 : 8000,
@@ -588,12 +634,12 @@ async function boot(): Promise<void> {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
-    sun.castShadow = next.shadows;
+    sun.castShadow = next.shadows && next.quality !== 'economy';
     frameLimiter.setLimit(next.fpsLimit);
     if (!next.adaptiveResolution) adaptiveScale = 1;
     applyPixelRatio();
     post.setEffects(
-      next.effects && next.quality !== 'balanced',
+      next.effects && !low(),
       Math.min(1.2, next.bloomStrength * (next.quality === 'ultra' ? 1.3 : 1)),
     );
     post.setGrade(next.grade);
@@ -625,6 +671,7 @@ async function boot(): Promise<void> {
     onPreferencesChanged: applyPreferences,
     onResetInput: () => input.reset(),
     onResetJourney: () => {
+      transferring=true;
       journey.resetProgress();
       realms.travelTo('valley', player);
       window.setTimeout(() => location.reload(), 80);
@@ -683,11 +730,12 @@ async function boot(): Promise<void> {
   let lastSavedPos = progress.position ? { ...progress.position } : null;
   const persistPosition = () => {
     const p = player.position;
-    if (lastSavedPos && Math.hypot(p.x - lastSavedPos.x, p.y - lastSavedPos.y, p.z - lastSavedPos.z) < 2) return;
+    if (transferring || (lastSavedPos && Math.hypot(p.x - lastSavedPos.x, p.y - lastSavedPos.y, p.z - lastSavedPos.z) < 2)) return;
     lastSavedPos = { x: p.x, y: p.y, z: p.z };
     progress.position = { ...lastSavedPos };
     journey.save.persist();
   };
+  window.addEventListener('pagehide',()=>{ if (gameState==='playing') persistPosition(); });
   // Curated home backdrop: east-bank overlook across the river toward the
   // sunset hills, regardless of where the player left off.
   const goHomeVista = () => {
@@ -719,8 +767,10 @@ async function boot(): Promise<void> {
   // confirming resets the journey and reloads into a clean spawn.
   const enterGame = () => {
     if (gameState === 'playing') return;
-    if (progress.lights.length > 0 || progress.tasks.length > 0 || progress.xp > 0 || progress.position) {
+    if (progress.thread.knots || progress.thread.flags.length || progress.lights.length > 0 || progress.tasks.length > 0 || progress.xp > 0 || progress.position) {
+      transferring=true;
       journey.resetProgress();
+      sessionStorage.setItem('wind-arrival','1');
       location.reload();
       return;
     }
@@ -768,7 +818,10 @@ async function boot(): Promise<void> {
       const groundY = terrain.heightAt(saved.x, saved.z) + 1.1;
       const y = savedRealm === 'floating' && saved.y > groundY + 16 ? saved.y : Math.max(saved.y, groundY);
       player.teleport(saved.x, y, saved.z);
-    } else player.teleport(spawn.x, spawn.y, spawn.z);
+    } else {
+      player.teleport(spawn.x, spawn.y, spawn.z);
+      camRig.yaw = Math.atan2(spawn.x-firstGoal.x, spawn.z-firstGoal.z);
+    }
     camRig.distance = prefs.cameraDistance;
     camRig.pitch = 0.28;
     enterGameCommon();
@@ -792,7 +845,7 @@ async function boot(): Promise<void> {
     onSettings: () => preferences.show(),
     onCharacters: () => preferences.show('#character'),
     onExit: () => { void App.exitApp().catch(() => { /* browser/WebView without the native bridge */ }); },
-  }, () => progress.lights.length > 0 || progress.tasks.length > 0 || progress.xp > 0 || progress.position !== null);
+  }, () => progress.thread.knots>0 || progress.thread.flags.length>0 || progress.lights.length > 0 || progress.tasks.length > 0 || progress.xp > 0 || progress.position !== null);
   document.querySelector<HTMLButtonElement>('#home-button')?.addEventListener('click', event => {
     (event.currentTarget as HTMLElement).blur();
     showHome();
@@ -829,13 +882,10 @@ async function boot(): Promise<void> {
     post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
   });
 
-  // --- Warm up + verify ---------------------------------------------------
-  verifyColliderAlignment(terrain, world);
-
   // Dev-only handle for poking the scene from the console / automation.
   if (import.meta.env.DEV) {
     (window as unknown as Record<string, unknown>).__vv = {
-      scene,
+      scene, gate, biome, assets,
       player,
       terrain,
       vegetation,
@@ -885,6 +935,11 @@ async function boot(): Promise<void> {
   skyCycle.setLocked(true);
   skyCycle.setTimeOfDay(0.72);
   home.show();
+  if (sessionStorage.getItem('wind-arrival')) {
+    sessionStorage.removeItem('wind-arrival');
+    continueGame();
+    journey.showMessage(WORLDS[biomeIndex]);
+  }
 
   // --- Loop ---------------------------------------------------------------
   let accumulator = 0;
@@ -933,6 +988,7 @@ async function boot(): Promise<void> {
 
   function frame(now: number): void {
     requestAnimationFrame(frame);
+    if (transferring || portrait.matches) { lastFrame=now; return; }
     const rawDt = Math.max(0, (now - lastFrame) / 1000);
     lastFrame = now;
     if (rawDt > 0.002 && rawDt < 0.05) minRafMs = Math.min(minRafMs, rawDt * 1000);
@@ -1032,7 +1088,20 @@ async function boot(): Promise<void> {
     if (gameState === 'playing' && input.consumePhoto() && !minimap.fullMapOpen) photo.toggle();
     const interact = input.consumeInteract();
     let interactUsed = false;
-    if (interact && gameState === 'playing' && sideQuests?.raceRunning) {
+    if (interact && gameState === 'playing' && player.position.distanceTo(gate.position)<6) {
+      interactUsed=true;
+      if (progress.thread.knots > biomeIndex) {
+        if (biomeIndex<4) changeWorld(biomeIndex+1);
+        else minimap.setOpen(true);
+      } else {
+        if (progress.shrines.length>=2) progress.thread.flags.push(`ready-${biomeIndex}`);
+        if (gate.activate(progress)) {
+          award(250,100);
+          sound.play('bell');
+          journey.showMessage(`${WORLDS[biomeIndex+1] ?? 'The Thread of Winds'} restored · open the Wind Map`);
+        } else journey.showMessage('Relight two shrines before returning to the gate.');
+      }
+    } else if (interact && gameState === 'playing' && sideQuests?.raceRunning) {
       // Race cancel works anywhere on course: Interact abandons the run.
       sideQuests.cancelRace();
       interactUsed = true;
@@ -1111,6 +1180,8 @@ async function boot(): Promise<void> {
     const activeLandmark = Math.min(journey.completed, journey.landmarks.length - 1);
     for (let i = 0; i < mapMarkers.length; i++) {
       mapMarkers[i].active = i === activeLandmark;
+      const id = mapMarkers[i].id;
+      if (id?.startsWith('shrine-')) mapMarkers[i].fastTravel=progress.shrines.includes(id);
     }
     for (let i = 0; i < journey.landmarks.length; i++) {
       mapMarkers[i].fastTravel = progress.tasks.includes(journey.landmarks[i].id);
@@ -1152,7 +1223,9 @@ async function boot(): Promise<void> {
     );
     thermalField.updateVisual(t);
     trailMotes.updateVisual(t);
-    skyCycle.update(renderDt, weatherSnapshot, currentRealm.ambience, snappedFocus);
+    gate.update(t);
+    biome.update(t,player.position);
+    skyCycle.update(renderDt, weatherSnapshot, biomeIndex || currentRealm.id==='valley' ? biome.ambience : currentRealm.ambience, snappedFocus);
     const fog = scene.fog as THREE.Fog;
     lightDir.copy(sun.position).sub(snappedFocus).normalize();
     river.update(t, fog, sun.color, sun.intensity * 0.45 + hemi.intensity * 0.3, lightDir);
@@ -1227,6 +1300,7 @@ async function boot(): Promise<void> {
       if (positionTimer >= 2.5) { positionTimer = 0; persistPosition(); }
     }
 
+    river.prepare(renderer,scene,camera,!low());
     post.render(scene, camera);
 
     frames++;

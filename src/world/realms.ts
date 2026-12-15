@@ -181,15 +181,18 @@ export class RealmPortals {
   // ------------------------------------------------------------------ layout
 
   private planLayouts(terrain: Terrain): RealmLayout[] {
+    const spawn = terrain.findSpawn();
+    const clearing = { x:spawn.x, z:spawn.z, radius:17 };
     const valleyYaw = REALM_INFO.valley.yaw;
     const valleyPortal = this.findSafeSpot(terrain, 8, 8, 150, {
       minRiverDistance: 52,
+      avoid:[clearing],
       heightBand: [3, 34],
     });
     const valleyFountain = this.findSafeSpot(terrain, valleyPortal.x - 11, valleyPortal.z + 8, 20, {
       minRiverDistance: 44,
       heightBand: [3, 34],
-      avoid: [{ x: valleyPortal.x, z: valleyPortal.z, radius: 8 }],
+      avoid: [clearing,{ x: valleyPortal.x, z: valleyPortal.z, radius: 8 }],
     });
     const valleySpawn = this.spawnNear(terrain, valleyPortal, valleyYaw, {
       heightBand: [3, 34],

@@ -6,6 +6,7 @@ import type { Terrain } from './terrain.ts';
 import { riverCenterX, riverSurfaceY } from './river-path.ts';
 
 export interface VegetationOptions {
+  biomeIndex?: number;
   /** 1 = desktop density, 0.5 = mobile. */
   density?: number;
   seed?: number;
@@ -81,20 +82,23 @@ export class Vegetation {
 
     // Scatter attempts scale with map area so density (per m²) is unchanged.
     const areaScale = (terrain.size / 1000) * (terrain.size / 1000);
-    this.scatter(rand, noise, Math.round(8000 * areaScale * density));
-    this.buildMeshes();
+    const biome = options.biomeIndex ?? 0;
+    this.scatter(rand, noise, Math.round(8000 * areaScale * density), biome);
+    this.buildMeshes(biome);
   }
 
   // ---------------------------------------------------------------- scattering
 
-  private scatter(rand: () => number, noise: Noise2D, attempts: number): void {
+  private scatter(rand: () => number, noise: Noise2D, attempts: number, biome: number): void {
     const half = this.mapHalf;
     const bound = this.terrain.size / 2 - 20;
+    const spawn = this.terrain.findSpawn();
 
     for (let i = 0; i < attempts; i++) {
       const x = (rand() * 2 - 1) * half;
       const z = (rand() * 2 - 1) * half;
       if (Math.abs(x) > bound || Math.abs(z) > bound) continue;
+      if (Math.hypot(x-spawn.x,z-spawn.z)<12) continue;
 
       const h = this.terrain.heightAt(x, z);
       if (h > 108) continue; // snow line: nothing grows
@@ -107,8 +111,8 @@ export class Vegetation {
       const inWater = h < riverSurfaceY(z) + 0.4;
       // Realm biome exclusion: desert is arid (only a few rocks), snow realm sparse.
       // Centres match realms.ts anchors (±500) on the 2 km map.
-      const desert = Math.hypot(x - 500, z - 500) < 165;
-      const snowRealm = Math.hypot(x + 500, z + 500) < 165;
+      const desert = biome === 0 && Math.hypot(x - 500, z - 500) < 165;
+      const snowRealm = biome === 0 && Math.hypot(x + 500, z + 500) < 165;
       const forestDistrict = Math.hypot(x - 500, z + 500) < 260;
       if (desert) {
         if (!inWater && slope > 0.9 && rand() < 0.12) this.add('rock', x, h, z, rand, 0.6, 2.4);
@@ -147,7 +151,7 @@ export class Vegetation {
         else if (rand() < 0.3) this.add('rock', x, h, z, rand, 0.6, 2.2);
       } else if (h > 6) {
         const roll = rand();
-        if (roll < grove * 0.55) this.add('broadleaf', x, h, z, rand, 1.1, 1.7);
+        if (roll < grove * (biome === 3 ? 0.08 : biome === 1 ? 0.78 : 0.55)) this.add('broadleaf', x, h, z, rand, 1.1, 1.7);
         else if (roll < grove * 0.8 + 0.12) this.add('pine', x, h, z, rand, 0.9, 1.6);
         else if (roll < 0.55) this.add('shrub', x, h, z, rand, 0.8, 1.8);
       } else if (rand() < 0.35) {
@@ -180,11 +184,12 @@ export class Vegetation {
 
   // ---------------------------------------------------------------- geometry
 
-  private buildMeshes(): void {
+  private buildMeshes(biome: number): void {
+    const palette = CANOPIES[biome] ?? CANOPIES[0];
     const geometries: Record<Kind, THREE.BufferGeometry> = {
-      pine: buildPine(),
-      broadleaf: buildBroadleaf(),
-      shrub: buildShrub(),
+      pine: buildPine(palette),
+      broadleaf: buildBroadleaf(palette),
+      shrub: buildShrub(palette),
       rock: buildRock(),
     };
 
@@ -212,6 +217,11 @@ export class Vegetation {
         }`,
       );
     };
+    const shrubMaterial = biome === 2 ? foliageMaterial.clone() : foliageMaterial;
+    if (biome === 2) {
+      shrubMaterial.onBeforeCompile = foliageMaterial.onBeforeCompile;
+      shrubMaterial.emissive.set('#1d92ae');
+    }
     const rockMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.97,
@@ -242,7 +252,7 @@ export class Vegetation {
       const cx = Number(cxs);
       const cz = Number(czs);
 
-      const mesh = new THREE.InstancedMesh(geometries[kind], kind === 'rock' ? rockMaterial : foliageMaterial, items.length);
+      const mesh = new THREE.InstancedMesh(geometries[kind], kind === 'rock' ? rockMaterial : kind === 'shrub' ? shrubMaterial : foliageMaterial, items.length);
       mesh.name = `veg-${key}`;
       mesh.castShadow = kind === 'pine' || kind === 'broadleaf';
       mesh.receiveShadow = true;
@@ -371,23 +381,32 @@ function mergeOrThrow(parts: THREE.BufferGeometry[], label: string): THREE.Buffe
   return merged;
 }
 
-function buildPine(): THREE.BufferGeometry {
+// Thread plan phase 1: pine tiers, broadleaf lobes and undergrowth.
+const CANOPIES = [
+  ['#326853','#50865d','#80ac65','#8bbd58','#579752','#c2d773','#9dcb60','#69a45b'],
+  ['#903737','#cd5524','#ff9940','#e87720','#b33329','#ffd259','#ffae29','#c64529'],
+  ['#25265b','#483680','#8666dd','#6954b0','#333e86','#d67dfa','#967aff','#65ffdb'],
+  ['#325973','#85b4c8','#f4ffff','#b3d3df','#6792ae','#e2faff','#fbffff','#83a5c4'],
+  ['#337e85','#5dbfab','#b4edd3','#e591ac','#b46895','#ffdec6','#ffc3c6','#69c8af'],
+];
+
+function buildPine(p: string[]): THREE.BufferGeometry {
   const trunk = paint(new THREE.CylinderGeometry(0.16, 0.26, 2.6, 6, 1), '#4a3524');
   trunk.translate(0, 1.3, 0);
 
-  const coneA = paint(new THREE.ConeGeometry(1.55, 2.6, 10, 1), '#527969');
+  const coneA = paint(new THREE.ConeGeometry(1.55, 2.6, 10, 1), p[0]);
   coneA.translate(0, 2.7, 0);
 
-  const coneB = paint(new THREE.ConeGeometry(1.12, 2.2, 10, 1), '#64876e');
+  const coneB = paint(new THREE.ConeGeometry(1.12, 2.2, 10, 1), p[1]);
   coneB.translate(0, 4.1, 0);
 
-  const coneC = paint(new THREE.ConeGeometry(0.68, 1.7, 8, 1), '#759477');
+  const coneC = paint(new THREE.ConeGeometry(0.68, 1.7, 8, 1), p[2]);
   coneC.translate(0, 5.3, 0);
 
   return mergeOrThrow([trunk, coneA, coneB, coneC], 'pine');
 }
 
-function buildBroadleaf(): THREE.BufferGeometry {
+function buildBroadleaf(p: string[]): THREE.BufferGeometry {
   const trunk = paint(new THREE.CylinderGeometry(0.18, 0.32, 2.2, 6, 1), '#513a26');
   trunk.translate(0, 1.1, 0);
 
@@ -396,24 +415,24 @@ function buildBroadleaf(): THREE.BufferGeometry {
   branch.rotateZ(0.7);
   branch.translate(-0.35, 1.55, 0.15);
 
-  const crown = paint(new THREE.IcosahedronGeometry(1.75, 1), '#8fa477');
+  const crown = paint(new THREE.IcosahedronGeometry(1.75, 1), p[3]);
   crown.scale(1.15, 0.95, 1.15);
   crown.translate(0, 3.2, 0);
 
-  const left = paint(new THREE.IcosahedronGeometry(1.1, 0), '#78946f');
+  const left = paint(new THREE.IcosahedronGeometry(1.1, 0), p[4]);
   left.scale(1.1, 0.75, 1);
   left.translate(-1.15, 2.55, 0.2);
-  const right = paint(new THREE.IcosahedronGeometry(1.28, 0), '#a4b985');
+  const right = paint(new THREE.IcosahedronGeometry(1.28, 0), p[5]);
   right.scale(1.1, 0.8, 1);
   right.translate(0.95, 3.05, -0.3);
-  const top = paint(new THREE.IcosahedronGeometry(0.95, 0), '#9cb383');
+  const top = paint(new THREE.IcosahedronGeometry(0.95, 0), p[6]);
   top.scale(1, 0.8, 1);
   top.translate(0.15, 4.05, 0.25);
   return mergeOrThrow([trunk, branch, crown, left, right, top], 'broadleaf');
 }
 
-function buildShrub(): THREE.BufferGeometry {
-  const a = paint(new THREE.IcosahedronGeometry(0.75, 0), '#79986b');
+function buildShrub(p: string[]): THREE.BufferGeometry {
+  const a = paint(new THREE.IcosahedronGeometry(0.75, 0), p[7]);
   a.scale(1.2, 0.8, 1.2);
   a.translate(0, 0.55, 0);
   return a;

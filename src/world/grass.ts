@@ -3,6 +3,7 @@ import { riverSurfaceY } from './river-path.ts';
 import type { Terrain } from './terrain.ts';
 
 export interface GrassOptions {
+  biomeIndex?: number;
   radius?: number;
   tufts?: number;
   seed?: number;
@@ -78,7 +79,7 @@ export class GrassField {
 
     this.uniforms = {
       uTime: { value: 0 },
-      uMap: { value: makeBladeTexture() },
+      uMap: { value: makeBladeTexture(options.biomeIndex ?? 0) },
       uFogColor: { value: new THREE.Color('#cfe0ee') },
       uFogNear: { value: 190 },
       uFogFar: { value: 820 },
@@ -285,7 +286,7 @@ function seeded(seed: number): () => number {
  * Draws a tuft of blades into a 256px canvas. Generating this at runtime keeps
  * the download at zero bytes and lets the palette live in code.
  */
-function makeBladeTexture(): THREE.Texture {
+function makeBladeTexture(biome: number): THREE.Texture {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -313,10 +314,11 @@ function makeBladeTexture(): THREE.Texture {
     ctx.closePath();
 
     const grad = ctx.createLinearGradient(0, size, 0, top);
-    const hue = 90 + hash * 16;
-    grad.addColorStop(0, `hsl(${hue}, 40%, 19%)`);
-    grad.addColorStop(0.6, `hsl(${hue}, 46%, 34%)`);
-    grad.addColorStop(1, `hsl(${hue + 5}, 52%, 52%)`);
+    const hue = ([86, 23, 239, 193, 146][biome] ?? 86) + hash * 22;
+    const frost = biome === 3 ? 32 : 0;
+    grad.addColorStop(0, `hsl(${hue}, 40%, ${19 + frost}%)`);
+    grad.addColorStop(0.6, `hsl(${hue}, 53%, ${36 + frost}%)`);
+    grad.addColorStop(1, `hsl(${biome === 2 ? 174 : hue + 5}, 67%, ${58 + frost}%)`);
     ctx.fillStyle = grad;
     ctx.fill();
   }

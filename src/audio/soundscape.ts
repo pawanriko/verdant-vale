@@ -14,6 +14,7 @@ export class Soundscape {
   effectsVolume = .4;
   windVolume = 1;
   musicIntensity = 1;
+  chapter = 0;
   muted = false;
   musicEnabled = true;
   private noiseBuffer?: AudioBuffer;
@@ -87,9 +88,15 @@ export class Soundscape {
     );
     if (ctx.state !== 'running' || paused || this.nextNote > ctx.currentTime) return;
     // An original slow pentatonic sequence; no reference melody.
-    const notes = [196, 293.66, 246.94, 392, 329.63, 246.94, 293.66, 220];
+    const notes = [
+      [196, 293.66, 246.94, 392, 329.63, 246.94, 293.66, 220],
+      [220, 329.63, 440, 554.37, 493.88, 440, 329.63, 277.18],
+      [146.83, 220, 261.63, 174.61, 293.66, 220, 196, 146.83],
+      [293.66, 440, 659.26, 554.37, 440, 493.88, 329.63, 440],
+      [392, 587.33, 783.99, 659.26, 493.88, 587.33, 440, 293.66],
+    ][this.chapter];
     this.tone(notes[this.note++ % notes.length], 4.8, .11, this.music, 'sine');
-    if (this.note % 4 === 0) this.tone(98, 6.5, .09, this.music, 'sine');
+    if (this.note % 4 === 0) this.tone(notes[0]/2, 6.5, .09, this.music, 'sine');
     this.nextNote = ctx.currentTime + 2.4;
   }
   playThunder(): void {

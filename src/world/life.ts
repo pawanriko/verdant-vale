@@ -83,7 +83,7 @@ export class WorldLife {
           if (next > previous + 0.15) downhill = false;
           previous = next;
         }
-        if (!downhill) continue;
+        if (!downhill || Math.hypot(x-spawn.x,z-spawn.z)<24) continue;
         const candidateScore = Math.hypot(x - spawn.x, z - spawn.z) + Math.abs(h - 4) * 2;
         if (candidateScore < score) {
           score = candidateScore;
