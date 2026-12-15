@@ -1,17 +1,20 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { riverCenterX, riverSurfaceY, RIVER_HALF_WIDTH } from './river-path.ts';
 
-/**
- * River surface.
- *
- * Deliberately cheap: one ribbon mesh, one draw call, no reflection or
- * refraction passes. Waves are a sum of sines in the vertex shader, the bank
- * fade and depth tint come from the meander curve evaluated in the fragment
- * shader, and the sun glint is a single Blinn term.
- */
+/** One ribbon, with optional planar reflection and screen-space refraction. */
 export class River {
   readonly mesh: THREE.Mesh;
+  private mirror?: Reflector;
+  private readonly reaches: THREE.Box3[] = [];
+  private readonly frustum = new THREE.Frustum();
+  private readonly projection = new THREE.Matrix4();
+  private readonly size = new THREE.Vector2();
   readonly uniforms: {
+    uCapture: { value: boolean };
+    uReflection: { value: THREE.Texture | null };
+    uRefraction: { value: THREE.FramebufferTexture | null };
+    uScreen: { value: boolean };
     uTime: { value: number };
     uDeep: { value: THREE.Color };
     uShallow: { value: THREE.Color };
@@ -50,12 +53,19 @@ export class River {
       const cx = riverCenterX(z);
       const y = riverSurfaceY(z);
 
+      // The whole ribbon's bounding sphere almost always intersects the view.
+      if (i > 0) this.reaches[this.reaches.length - 1].expandByPoint(new THREE.Vector3(cx, y, z));
+      if (i % 16 === 0 && i < stations) {
+        this.reaches.push(new THREE.Box3().expandByPoint(new THREE.Vector3(cx, y, z)));
+      }
       positions.push(cx - width * 0.5, y, z);
       positions.push(cx + width * 0.5, y, z);
       uvs.push(0, t * 48);
       uvs.push(1, t * 48);
     }
 
+    const margin = new THREE.Vector3(RIVER_HALF_WIDTH + 4, 0.2, 0);
+    for (const reach of this.reaches) reach.expandByVector(margin);
     for (let i = 0; i < stations; i++) {
       const a = i * 2;
       indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
@@ -68,6 +78,10 @@ export class River {
     geometry.computeBoundingSphere();
 
     this.uniforms = {
+      uCapture: { value: false },
+      uReflection: { value: null },
+      uRefraction: { value: null },
+      uScreen: { value: false },
       uTime: { value: 0 },
       uDeep: { value: new THREE.Color('#0e4d7a') },
       uShallow: { value: new THREE.Color('#3b8ab5') },
@@ -109,6 +123,10 @@ export class River {
         }
       `,
       fragmentShader: /* glsl */ `
+        uniform bool uCapture;
+        uniform bool uScreen;
+        uniform sampler2D uReflection;
+        uniform sampler2D uRefraction;
         uniform vec3 uDeep;
         uniform vec3 uShallow;
         uniform vec3 uSky;
@@ -171,6 +189,22 @@ export class River {
           // the surface reads as golden reflective water, not brown dirt.
           float skyMix = clamp(fresnel * (0.28 + uDayness * 0.22) + fresnel * uDusk * 0.6, uDusk * 0.22, 0.94);
           vec3 skyRefl = uSky * (0.45 + 0.35 * uDayness + uDusk * 0.18);
+          if (uCapture) {
+            vec2 screen = gl_FragCoord.xy / vec2(textureSize(uRefraction, 0));
+            vec2 edge = min(screen, 1.0 - screen);
+            float fade = smoothstep(0.0, 0.03, min(edge.x, edge.y));
+            vec2 ripple = (mat3(viewMatrix) * vec3(normal.x, 0.0, normal.z)).xy;
+            ripple.y += 0.45 * normal.z;
+            ripple *= fade * shore;
+            vec3 bed = texture2D(uRefraction, screen - ripple * 0.022).rgb;
+            if (uScreen) bed = sRGBTransferEOTF(vec4(bed, 1.0)).rgb;
+            color = mix(color, bed * vec3(0.62, 0.88, 0.98),
+              mix(0.48, 0.15, depthMix) * (1.0 - 0.7 * uDusk));
+            // Reflector flips X; all points on the tilted plane project to the same Y.
+            vec2 reflected = vec2(1.0 - screen.x, screen.y) + ripple * vec2(-0.038, 0.052);
+            skyRefl = mix(skyRefl, texture2D(uReflection, reflected).rgb, 0.86 * fade);
+            skyMix = max(skyMix, 0.16 + 0.64 * fresnel);
+          }
           color = mix(color, skyRefl, skyMix);
 
           vec3 halfVec = normalize(viewDir + uSunDir);
@@ -195,6 +229,7 @@ export class River {
           float alpha = mix(0.56, 0.9, depthMix) * shore * mix(0.78, 1.0, fresnel);
           // At dusk the surface turns opaque-golden so the brown bed never shows through.
           alpha = clamp(alpha * (0.88 + uDusk * 0.3), 0.0, 1.0);
+          if (uCapture) alpha = mix(0.88, 0.98, depthMix) * shore;
 
           gl_FragColor = vec4(color, alpha);
 
@@ -207,6 +242,71 @@ export class River {
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.renderOrder = 1;
     this.mesh.name = 'river';
+    // Run inside the main render, after opaque geometry and the frame stats reset.
+    this.mesh.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
+      const mirror = this.mirror;
+      if (!mirror || !this.uniforms.uCapture.value) return;
+      const target = renderer.getRenderTarget();
+      if (target) this.size.set(target.width, target.height);
+      else renderer.getDrawingBufferSize(this.size);
+      const { x: width, y: height } = this.size;
+      const type = target?.texture.type ?? THREE.UnsignedByteType;
+      let frame = this.uniforms.uRefraction.value;
+      if (!frame || frame.image.width !== width || frame.image.height !== height || frame.type !== type) {
+        frame?.dispose();
+        frame = new THREE.FramebufferTexture(width, height);
+        frame.type = type;
+        frame.minFilter = frame.magFilter = THREE.LinearFilter;
+        this.uniforms.uRefraction.value = frame;
+      }
+      this.uniforms.uScreen.value = !target;
+      renderer.copyFramebufferToTexture(frame);
+      this.mesh.visible = false;
+      try {
+        mirror.onBeforeRender(renderer, scene, camera, geometry, material, group);
+      } finally {
+        this.mesh.visible = true;
+      }
+    };
+    material.addEventListener('dispose', () => this.releaseCaptures());
+  }
+
+  private releaseCaptures(): void {
+    this.mirror?.dispose();
+    this.mirror = undefined;
+    this.uniforms.uReflection.value = null;
+    this.uniforms.uRefraction.value?.dispose();
+    this.uniforms.uRefraction.value = null;
+    this.uniforms.uCapture.value = false;
+  }
+
+  prepare(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, enabled: boolean): void {
+    this.uniforms.uCapture.value = false;
+    if (!enabled) {
+      if (this.mirror) this.releaseCaptures();
+      return;
+    }
+    if (!this.mesh.visible || !scene.visible) return;
+    camera.updateWorldMatrix(true, false);
+    const eye = camera.matrixWorld.elements;
+    if (eye[13] <= riverSurfaceY(eye[14]) + 0.05) return;
+    this.frustum.setFromProjectionMatrix(this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    if (!this.reaches.some(box => this.frustum.intersectsBox(box))) return;
+
+    renderer.getDrawingBufferSize(this.size);
+    const scale = Math.min(0.33, 512 / Math.max(1, this.size.x, this.size.y));
+    const width = Math.max(1, Math.round(this.size.x * scale));
+    const height = Math.max(1, Math.round(this.size.y * scale));
+    if (!this.mirror) {
+      // The meander changes X only. One obliquely clipped mirror spans every reach.
+      this.mirror = new Reflector(this.mesh.geometry, { textureWidth: width, textureHeight: height, multisample: 0 });
+      this.mirror.position.y = riverSurfaceY(0);
+      this.mirror.rotation.x = -Math.PI / 2 + Math.atan(riverSurfaceY(0) - riverSurfaceY(1));
+      this.mirror.updateMatrixWorld();
+      this.uniforms.uReflection.value = this.mirror.getRenderTarget().texture;
+    }
+    this.mirror.getRenderTarget().setSize(width, height);
+    this.uniforms.uCapture.value = true;
   }
 
   update(time: number, fog: THREE.Fog, lightColor?: THREE.Color, intensity = 1, lightDir?: THREE.Vector3): void {

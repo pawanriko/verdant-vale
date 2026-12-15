@@ -10,6 +10,9 @@ export interface TerrainOptions {
   /** Number of grid cells per axis. Vertex grid is resolution + 1. */
   resolution?: number;
   seed?: number;
+  /** Additional elevation in metres before floodplain and channel carving. */
+  relief?: (x: number, z: number) => number;
+  normalTexture?: THREE.Texture | null;
   /** Optional streamed ground detail texture (falls back to procedural). */
   detailTexture?: THREE.Texture | null;
   /** Optional streamed rock/roughness detail texture (falls back to procedural). */
@@ -33,6 +36,8 @@ export class Terrain {
   private focus = new THREE.Vector3();
 
   private readonly noise: Noise2D;
+  private readonly relief: TerrainOptions['relief'];
+  private readonly normalTexture: THREE.Texture | null;
 
   private readonly detailTexture: THREE.Texture;
   private readonly rockTexture: THREE.Texture;
@@ -42,6 +47,13 @@ export class Terrain {
     this.resolution = options.resolution ?? 256;
     this.cellSize = this.size / this.resolution;
     this.noise = new Noise2D(options.seed ?? 20261313);
+    this.relief = options.relief;
+    this.normalTexture = options.normalTexture ?? null;
+    if (this.normalTexture) {
+      this.normalTexture.colorSpace = THREE.NoColorSpace;
+      this.normalTexture.wrapS = this.normalTexture.wrapT = THREE.RepeatWrapping;
+      this.normalTexture.needsUpdate = true;
+    }
     this.detailTexture = options.detailTexture ?? makeGroundDetailTexture();
     this.rockTexture = options.rockTexture ?? options.detailTexture ?? makeGroundDetailTexture(512, 7331);
     this.detailTexture.wrapS = this.detailTexture.wrapT = THREE.RepeatWrapping;
@@ -166,6 +178,7 @@ export class Terrain {
     const mountainMask = smoothstep(0.58, 1.02, d);
     const ridges = n.ridged(x * 0.0021 + 11.3, z * 0.0021 - 4.7, 4);
     h += mountainMask * ridges * 138;
+    h += this.relief?.(x, z) ?? 0;
 
     // River valley. Two stages so the water surface always has somewhere to
     // sit: first flatten a broad floodplain around the meander, then carve the
@@ -309,12 +322,32 @@ export class Terrain {
     const material = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: detail,
-      bumpMap: detail,
+      normalMap: this.normalTexture,
+      bumpMap: this.normalTexture ? null : detail,
       bumpScale: 0.55,
       roughnessMap: this.rockTexture,
       roughness: 0.98,
       metalness: 0.02,
     });
+
+    // Use the same slope thresholds as the vertex palette. One rock sample
+    // supplies both albedo and roughness across all chunks and LODs.
+    material.onBeforeCompile = (shader) => {
+      const varying = 'varying float vTerrainRock;\n';
+      shader.vertexShader = varying + shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vTerrainRock = smoothstep(0.45, 0.75, 1.0 - clamp(normal.y, 0.0, 1.0));`,
+      );
+      shader.fragmentShader = varying + shader.fragmentShader
+        .replace('#include <map_fragment>', `
+          vec4 terrainRock = texture2D(roughnessMap, vRoughnessMapUv);
+          diffuseColor *= mix(texture2D(map, vMapUv), terrainRock, vTerrainRock);
+        `)
+        .replace('#include <roughnessmap_fragment>', `
+          float roughnessFactor = roughness * terrainRock.g;
+        `);
+    };
 
     const mesh = new THREE.Mesh(geometry, material);
     mesh.receiveShadow = true;

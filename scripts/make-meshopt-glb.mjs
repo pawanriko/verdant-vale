@@ -4,11 +4,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { MeshoptEncoder } from 'meshoptimizer/encoder';
 import { MeshoptDecoder } from 'meshoptimizer/decoder';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder as ThreeDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import assert from 'node:assert/strict';
 
 await MeshoptEncoder.ready;
 await MeshoptDecoder.ready;
 
-const srcPath = new URL('../public/assets/models/stone-lantern.glb', import.meta.url);
+const srcPath = new URL('../assets/stone-lantern.glb', import.meta.url);
 const buf = readFileSync(srcPath);
 const jsonLen = buf.readUInt32LE(12);
 const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8').trim());
@@ -23,7 +26,6 @@ function streamOf(accessorIdx) {
     count: acc.count,
     stride: acc.type === 'VEC3' ? 12 : 2,
     mode: acc.type === 'SCALAR' ? 'TRIANGLES' : 'ATTRIBUTES',
-    modeNum: acc.type === 'SCALAR' ? 1 : 0,
   };
 }
 
@@ -44,24 +46,26 @@ const chunks = [];
 let offset = 0;
 const extensions = streams.map((s, i) => {
   while (offset % 4) { chunks.push(Buffer.from([0])); offset++; }
-  const ext = { buffer: 0, byteOffset: offset, byteLength: encoded[i].length, byteStride: s.stride, mode: s.modeNum, count: s.count };
+  const ext = { buffer: 0, byteOffset: offset, byteLength: encoded[i].length, byteStride: s.stride, mode: s.mode, count: s.count };
   chunks.push(Buffer.from(encoded[i]));
   offset += encoded[i].length;
   return ext;
 });
-const newBin = Buffer.concat(chunks);
+const newBin = Buffer.concat(chunks, Math.ceil(offset / 4) * 4);
 
 const outJson = JSON.parse(JSON.stringify(json));
 outJson.extensionsUsed = [...new Set([...(outJson.extensionsUsed ?? []), 'EXT_meshopt_compression'])];
 outJson.extensionsRequired = [...new Set([...(outJson.extensionsRequired ?? []), 'EXT_meshopt_compression'])];
-outJson.buffers = [{ byteLength: newBin.length }];
-outJson.bufferViews = streams.map((s, i) => ({
-  buffer: 0,
-  byteOffset: extensions[i].byteOffset,
-  byteLength: extensions[i].byteLength,
-  extensions: { EXT_meshopt_compression: extensions[i] },
-}));
-outJson.extensions = { EXT_meshopt_compression: {} };
+// Views describe decoded bytes in a virtual buffer, not the compressed BIN.
+outJson.buffers = [{ byteLength: offset }, {
+  byteLength: json.buffers[0].byteLength,
+  extensions: { EXT_meshopt_compression: { fallback: true } },
+}];
+outJson.accessors.forEach(({ bufferView }, i) => {
+  const view = outJson.bufferViews[bufferView];
+  view.buffer = 1;
+  view.extensions = { EXT_meshopt_compression: extensions[i] };
+});
 
 let jsonBytes = Buffer.from(JSON.stringify(outJson), 'utf8');
 while (jsonBytes.length % 4) jsonBytes = Buffer.concat([jsonBytes, Buffer.from(' ')]);
@@ -78,6 +82,18 @@ glb.writeUInt32LE(newBin.length, binHdr);
 glb.writeUInt32LE(0x004e4942, binHdr + 4);
 newBin.copy(glb, binHdr + 8);
 
+const loader = new GLTFLoader().setMeshoptDecoder(ThreeDecoder);
+async function geometry(bytes) {
+  const result = await loader.parseAsync(Uint8Array.from(bytes).buffer, '');
+  return result.scene.getObjectByName('StoneLantern').geometry;
+}
+const original = await geometry(buf);
+const packed = await geometry(glb);
+for (const key of Object.keys(original.attributes)) {
+  assert.deepEqual(packed.attributes[key].array, original.attributes[key].array);
+}
+assert.deepEqual(packed.index.array, original.index.array);
+console.log('Three GLTFLoader: decoded attributes and indices match source');
 const outPath = new URL('../public/assets/models/stone-lantern-meshopt.glb', import.meta.url);
 writeFileSync(outPath, glb);
 console.log(`wrote ${outPath.pathname} ${glb.length}B (original ${buf.length}B)`);

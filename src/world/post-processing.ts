@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import type { ColorGrade } from '../core/preferences.ts';
 
 const GRADE_SHADER = {
@@ -12,6 +13,7 @@ const GRADE_SHADER = {
     uExposure: { value: 1 },
     uSaturation: { value: 1 },
     uContrast: { value: 1 },
+    uVignette: { value: 0 },
     uTint: { value: new THREE.Vector3(1, 1, 1) },
   },
   vertexShader: /* glsl */ `
@@ -23,6 +25,7 @@ const GRADE_SHADER = {
     uniform float uExposure;
     uniform float uSaturation;
     uniform float uContrast;
+    uniform float uVignette;
     uniform vec3 uTint;
     varying vec2 vUv;
     void main(){
@@ -30,7 +33,9 @@ const GRADE_SHADER = {
       float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
       color = mix(vec3(luma), color, uSaturation);
       color = (color - 0.18) * uContrast + 0.18;
-      gl_FragColor = vec4(color * uTint, 1.0);
+      vec2 p = vUv * 2.0 - 1.0;
+      float vignette = 1.0 - uVignette * smoothstep(0.28, 2.0, dot(p, p));
+      gl_FragColor = vec4(max(color, vec3(0.0)) * uTint * vignette, 1.0);
     }
   `,
 };
@@ -54,6 +59,7 @@ export class PostProcessing {
   private composer: EffectComposer | undefined;
   private bloom: UnrealBloomPass | undefined;
   private grade: ShaderPass | undefined;
+  private fxaa: FXAAPass | undefined;
   private effectsEnabled = false;
   private bloomStrength = 0.45;
   private gradeName: ColorGrade = 'natural';
@@ -84,9 +90,11 @@ export class PostProcessing {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.grade = new ShaderPass(GRADE_SHADER);
+      this.fxaa = new FXAAPass();
       this.applyGrade(this.gradeName);
       this.composer.addPass(this.grade);
       this.composer.addPass(new OutputPass());
+      this.composer.addPass(this.fxaa);
       this.composer.setPixelRatio(this.pixelRatio);
       this.composer.setSize(this.width, this.height);
     }
@@ -123,12 +131,15 @@ export class PostProcessing {
     this.composer.dispose();
     this.composer = undefined;
     this.grade = undefined;
+    this.fxaa = undefined;
   }
 
   private applyGrade(grade: ColorGrade): void {
     this.gradeName = grade;
     const preset = GRADES[grade];
+    if (this.fxaa) this.fxaa.enabled = grade === 'vivid';
     if (this.grade) {
+      this.grade.uniforms.uVignette.value = grade === 'vivid' ? 0.13 : 0;
       this.grade.uniforms.uExposure.value = preset.exposure;
       this.grade.uniforms.uSaturation.value = preset.saturation;
       this.grade.uniforms.uContrast.value = preset.contrast;
