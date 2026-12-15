@@ -45,10 +45,16 @@ async function boot(): Promise<void> {
   const loaderBar = document.querySelector<HTMLSpanElement>('#loader-bar-fill')!;
   const loaderPct = document.querySelector<HTMLSpanElement>('#loader-pct')!;
   const loaderTip = document.querySelector<HTMLParagraphElement>('#loader-tip')!;
+  let loaderStagePct = 0;
+  let loaderDone = false;
   const setProgress = (pct: number, label: string) => {
+    if (loaderDone) return;
+    const next = Math.max(0, Math.min(100, Math.round(pct)));
+    if (next < loaderStagePct) return;
+    loaderStagePct = next;
     loaderText.textContent = label;
-    loaderBar.style.width = `${pct}%`;
-    loaderPct.textContent = `${pct}%`;
+    loaderBar.style.width = `${loaderStagePct}%`;
+    loaderPct.textContent = `${loaderStagePct}%`;
   };
   const LOADING_TIPS = [
     'Hold Space in the air to glide — tap again to flap higher.',
@@ -150,10 +156,10 @@ async function boot(): Promise<void> {
   }
   // Stream non-critical ambience in the background (does not block first playable frame).
   void assets.loadGroup(AMBIENT_ASSET_IDS, (p) => {
-    // Only nudge the bar during boot; after boot this is silent.
-    if (document.querySelector('#loader')) {
-      const pct = 92 + Math.round(p.percent * 4);
-      setProgress(pct, `Streaming ${p.label}...`);
+    // Only nudge the bar during boot; never regress or override final stages.
+    if (!loaderDone && loaderStagePct < 96) {
+      const pct = Math.min(95, 92 + Math.round(p.percent * 3));
+      setProgress(pct, `Streaming ambience (${p.label})...`);
     }
   });
 
@@ -773,7 +779,12 @@ async function boot(): Promise<void> {
     get mountedAnimal() { return mountedAnimal; },
   };
 
+  setProgress(96, 'Finalizing world...');
+  await paint();
+  setProgress(98, 'Preparing interface...');
+  await paint();
   setProgress(100, 'Ready');
+  loaderDone = true;
   window.clearInterval(tipTimer);
   loader.style.opacity = '0';
   window.setTimeout(() => loader.remove(), 600);
