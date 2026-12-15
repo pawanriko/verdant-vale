@@ -600,9 +600,13 @@ async function boot(): Promise<void> {
     if (preferences.paused) { preferences.dialog.close(); return; }
     if (photo.enabled) { photo.setEnabled(false); return; }
     if (minimap.fullMapOpen) { minimap.setOpen(false); return; }
-    // In game: back goes home. On home: ask before leaving the app.
+    // In game: back goes home. On home: back confirms exit (or exits if already confirming).
     if (gameState === 'playing') { showHome(); return; }
-    if (gameState === 'home') { home.showExitConfirm(); return; }
+    if (gameState === 'home') {
+      if (home.exitConfirmVisible) { void App.exitApp().catch(() => { /* browser/WebView without the native bridge */ }); return; }
+      home.showExitConfirm();
+      return;
+    }
     if (canGoBack) window.history.back();
     else void App.exitApp();
   }).catch(() => { /* browser/WebView without the native bridge */ });
@@ -659,14 +663,26 @@ async function boot(): Promise<void> {
   // Continue = resume exactly at the saved position/realm.
   const continueGame = () => {
     if (gameState === 'playing') return;
+    mountedAnimal = null;
+    exploration.cancelBoating();
+    const savedRealm = progress.realm ?? 'valley';
+    realms.setCurrent(savedRealm);
+    currentRealm = realms.definitions.find(realm => realm.id === savedRealm) ?? realms.definitions[0];
+    progress.realm = currentRealm.id;
+    weather.setRealm(currentRealm.id);
+    applyVegetationTint(currentRealm.id);
     const saved = progress.position;
     if (saved) player.teleport(saved.x, saved.y, saved.z);
     else player.teleport(spawn.x, spawn.y, spawn.z);
+    camRig.distance = prefs.cameraDistance;
+    camRig.pitch = 0.28;
     enterGameCommon();
   };
   const showHome = () => {
     if (gameState === 'home') return;
     persistPosition();
+    mountedAnimal = null;
+    exploration.cancelBoating();
     gameState = 'home';
     document.body.classList.add('at-home');
     input.reset();

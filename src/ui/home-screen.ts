@@ -93,6 +93,8 @@ export class HomeScreen {
 
   get visible(): boolean { return !this.root.hidden; }
 
+  get exitConfirmVisible(): boolean { return this.visible && !this.exitPanel.hidden; }
+
   /** Hardware back on the home screen asks before leaving the app. */
   showExitConfirm(): void {
     this.freshPanel.hidden = true;
