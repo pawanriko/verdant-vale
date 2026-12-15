@@ -3,8 +3,10 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Noise2D, clamp, lerp, smoothstep } from '../core/noise.ts';
 import { riverCenterX, riverSurfaceY } from './river-path.ts';
 import { makeGroundDetailTexture } from './textures.ts';
+import type { Sites } from './sites.ts';
 
 export interface TerrainOptions {
+  sites?: Sites;
   /** World extent in metres (square). */
   size?: number;
   /** Number of grid cells per axis. Vertex grid is resolution + 1. */
@@ -26,6 +28,7 @@ export interface TerrainOptions {
  * Distant render chunks subsample that grid; collision is never simplified.
  */
 export class Terrain {
+  readonly sites?: Sites;
   readonly size: number;
   readonly resolution: number;
   readonly cellSize: number;
@@ -43,6 +46,7 @@ export class Terrain {
   private readonly rockTexture: THREE.Texture;
 
   constructor(options: TerrainOptions = {}) {
+    this.sites = options.sites;
     this.size = options.size ?? 1000;
     this.resolution = options.resolution ?? 256;
     this.cellSize = this.size / this.resolution;
@@ -195,7 +199,20 @@ export class Terrain {
     const channel = 1 - smoothstep(11, 44, dist);
     const bed = waterY - 3.2 + n.fbm(x * 0.011, z * 0.011, 3) * 1.1;
 
-    return lerp(h, bed, channel);
+    h=lerp(h, bed, channel);
+    if (this.sites) for (const {p,radius,floating} of this.sites.pads) {
+      if (floating || Math.abs(x-p.x)>radius+95) continue;
+      const d=Math.hypot(x-p.x,z-p.z);
+      h=lerp(p.y,h,smoothstep(radius,radius+95,d));
+    }
+    return h;
+  }
+
+  builtUp(x:number,z:number) {
+    if (this.sites) for (const {p,radius,floating} of this.sites.pads) {
+      if (!floating && (x-p.x)**2+(z-p.z)**2<radius*radius) return true;
+    }
+    return false;
   }
 
   private sampleGrid(): Float32Array {

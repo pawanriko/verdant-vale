@@ -38,6 +38,7 @@ import './worlds.css';
 import { SaveStore, travel, WORLDS } from './core/save.ts';
 import { WindGate } from './world/wind-gate.ts';
 import { Biome } from './world/biomes.ts';
+import { planSites } from './world/sites.ts';
 
 const FIXED_DT = 1 / 60;
 const MAX_STEPS = 5;
@@ -173,7 +174,7 @@ async function boot(): Promise<void> {
   // below, so a fast decode can never hit a TDZ reference.
   const ambientLoad = assets.loadGroup(AMBIENT_ASSET_IDS, (p) => {
     // Only nudge the bar during boot; never regress or override final stages.
-    if (!loaderDone && loaderStagePct < 96) {
+    if (!loaderDone && loaderStagePct >= 92 && loaderStagePct < 96) {
       const pct = Math.min(95, 92 + Math.round(p.percent * 3));
       setProgress(pct, `Streaming ambience (${p.label})...`);
     }
@@ -183,9 +184,10 @@ async function boot(): Promise<void> {
   setProgress(38, `Sculpting ${WORLDS[biomeIndex]}...`);
   await paint();
   const seed = 20261313 + biomeIndex * 7919;
+  const sites = planSites(biomeIndex);
   const noise = biomeIndex ? new (await import('fastnoise-lite')).default(seed) : null;
   const terrain = new Terrain({ size: 2000, resolution: 384, seed, detailTexture: groundDetail, rockTexture: rockDetail,
-    normalTexture: assets.getTexture('terrain-normal'),
+    sites, normalTexture: assets.getTexture('terrain-normal'),
     relief: noise ? (x,z) => noise.GetNoise(x*.6,z*.6)*[0,6,12,18,9][biomeIndex] : undefined });
   scene.add(terrain.mesh);
 
@@ -486,6 +488,11 @@ async function boot(): Promise<void> {
   document.querySelector('#full-map-title')!.textContent=WORLDS[biomeIndex]+' · N ↑';
   document.querySelector('#journey-hud .eyebrow')!.textContent=WORLDS[biomeIndex];
   const biome = new Biome(scene, terrain, world, biomeIndex);
+  setProgress(94,'Raising halls and carving crystal chambers…');
+  await paint();
+  const { district } = await import('./world/district.ts');
+  const town = district(scene,world,terrain,sites,biomeIndex,progress);
+  const creak = () => sound.creak();
   let transferring = false;
   const changeWorld = (n:number) => {
     if (transferring || gameState !== 'playing' || n===biomeIndex) return;
@@ -539,6 +546,7 @@ async function boot(): Promise<void> {
     spiritMarker,
     waypointMarker,
     gate.marker,
+    ...town.markers,
     ...exploration.shrines.map(({position,id})=>({id,x:position.x,z:position.z,label:'Shrine',color:'#ffe1ae',fastTravel:progress.shrines.includes(id)})),
   ];
   minimap.onWaypoint = (x, z) => {
@@ -556,7 +564,13 @@ async function boot(): Promise<void> {
     if (!marker.fastTravel || !marker.id) return;
     mountedAnimal = null;
     exploration.cancelBoating();
-    if (marker.id === 'gate' || marker.id.startsWith('shrine-')) {
+    if (marker.id.startsWith('site-')) {
+      const index=Number(marker.id.slice(5));
+      const place=town.places[index];
+      player.teleport(place.x,place.y+1.3,place.z+[25,32,24,14][index]);
+      camRig.yaw=0;
+      camRig.snap(player.position,world,player.collider);
+    } else if (marker.id === 'gate' || marker.id.startsWith('shrine-')) {
       const z=marker.z+3;
       player.teleport(marker.x,(marker.id==='gate'?gate.position.y:terrain.heightAt(marker.x,z))+1.5,z);
       camRig.snap(player.position,world,player.collider);
@@ -885,7 +899,7 @@ async function boot(): Promise<void> {
   // Dev-only handle for poking the scene from the console / automation.
   if (import.meta.env.DEV) {
     (window as unknown as Record<string, unknown>).__vv = {
-      scene, gate, biome, assets,
+      scene, gate, biome, assets, sites, town,
       player,
       terrain,
       vegetation,
@@ -1158,6 +1172,13 @@ async function boot(): Promise<void> {
     const portalUsed = interactUsed || gameState !== 'playing' ? false : realms.update(t, player, interact);
     if (gameState === 'playing') {
       journey.update(renderDt, t, !interactUsed && !portalUsed && interact);
+      const discovery=town.update(t,player.position,creak);
+      if(discovery) {
+        player.rechargeCape(1);
+        award(60,22);
+        sound.play('bell');
+        journey.showMessage(discovery);
+      }
       sideQuests?.update(renderDt, player.position);
     }
     if (currentRealm.id !== 'valley') journey.area = currentRealm.name;

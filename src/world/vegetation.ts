@@ -98,7 +98,7 @@ export class Vegetation {
       const x = (rand() * 2 - 1) * half;
       const z = (rand() * 2 - 1) * half;
       if (Math.abs(x) > bound || Math.abs(z) > bound) continue;
-      if (Math.hypot(x-spawn.x,z-spawn.z)<12) continue;
+      if (Math.hypot(x-spawn.x,z-spawn.z)<12 || this.terrain.builtUp(x,z)) continue;
 
       const h = this.terrain.heightAt(x, z);
       if (h > 108) continue; // snow line: nothing grows

@@ -934,6 +934,7 @@ export class Exploration {
       const r = radius * Math.sqrt((i + 0.5) / attempts);
       const x = centerX + Math.cos(angle) * r;
       const z = centerZ + Math.sin(angle) * r;
+      if (this.terrain.builtUp(x,z)) continue;
       const h = this.terrain.heightAt(x, z);
       const riverY = riverSurfaceY(z);
       const riverDist = Math.abs(x - riverCenterX(z));

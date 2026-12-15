@@ -32,6 +32,31 @@ fs.mkdirSync(root,{recursive:true});
    console.log(id,info,errors);
    assert.equal(info[0],i);assert.ok(info[1]&&info[2]>1);
    await shoot(id);
+   if(id.includes('city')){
+     const views=[
+       ['capital',32,28,65,0,9,-12],
+       ['temple',12,11,40,0,8,0],
+       ['cave',0,3,12,0,4,-6],
+       ['house',6,4,19,0,3,0],
+       ['capital',0,3,7,0,6,-24],
+     ];
+     for(const [j,view] of views.entries()){
+       if(i>0 && j>0) break;
+       const png=await page.evaluate(([site,x,y,z,a,b,c])=>{
+         const v=window.__vv,p=v.sites[site],cam=v.camRig.camera;
+         v.player.teleport(p.x,p.y+1,p.z+3);
+         v.terrain.update(p);
+         v.grass.update(10,p,v.scene.fog,1);
+         v.biome.update(10,p);
+         v.vegetation.update(p,10,1);
+         cam.position.set(p.x+x,p.y+y,p.z+z);cam.lookAt(p.x+a,p.y+b,p.z+c);
+         v.river.prepare(v.renderer,v.scene,cam,v.prefs.quality==='high');
+         v.post.render(v.scene,cam);
+         return v.renderer.domElement.toDataURL();
+       },view);
+       fs.writeFileSync(root+id+'-'+j+'.png',Buffer.from(png.split(',')[1],'base64'));
+     }
+   }
    if(id.endsWith('atlas')){
      await page.evaluate(()=>window.__vv.minimap.setOpen(true));
      await shoot('atlas-'+i);

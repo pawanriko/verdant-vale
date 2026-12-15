@@ -211,7 +211,7 @@ export class GrassField {
     const wx = (gx + rand()) * this.spacing;
     const wz = (gz + rand()) * this.spacing;
     const ground = this.terrain.heightAt(wx, wz);
-    const hidden = ground < riverSurfaceY(wz) + 0.12 ||
+    const hidden = this.terrain.builtUp(wx,wz) || ground < riverSurfaceY(wz) + 0.12 ||
       Math.abs(wx) > this.terrain.size / 2 || Math.abs(wz) > this.terrain.size / 2;
     const i = this.slotOf(gx, gz);
     this.roots.setXYZ(i, wx, hidden ? HIDDEN : ground, wz);

@@ -99,6 +99,23 @@ export class Soundscape {
     if (this.note % 4 === 0) this.tone(notes[0]/2, 6.5, .09, this.music, 'sine');
     this.nextNote = ctx.currentTime + 2.4;
   }
+  creak(): void {
+    const ctx=this.context;
+    if (!ctx || !this.effects || this.muted) return;
+    const hinge=ctx.createOscillator(), gain=ctx.createGain();
+    hinge.type='triangle';
+    const t=ctx.currentTime;
+    hinge.frequency.setValueAtTime(153,t);
+    gain.gain.setValueAtTime(.001,t);
+    for(let i=1;i<=12;i++) {
+      hinge.frequency.linearRampToValueAtTime(150+i*8+24*Math.sin(i*1.4),t+i*.056);
+      gain.gain.linearRampToValueAtTime(i%2?.085:.012,t+i*.056);
+    }
+    gain.gain.exponentialRampToValueAtTime(.0001,t+.87);
+    hinge.connect(gain).connect(this.effects);
+    hinge.start(); hinge.stop(t+.9);
+    hinge.onended=()=>{hinge.disconnect();gain.disconnect()};
+  }
   playThunder(): void {
     const ctx = this.context;
     if (!ctx || !this.effects || !this.noiseBuffer || ctx.state !== 'running' || this.muted) return;
