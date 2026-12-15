@@ -712,8 +712,30 @@ async function boot(): Promise<void> {
     weather.setRealm(currentRealm.id);
     applyVegetationTint(currentRealm.id);
     const saved = progress.position;
-    if (saved) player.teleport(saved.x, saved.y, saved.z);
-    else player.teleport(spawn.x, spawn.y, spawn.z);
+    // Save migration for the 2 km expansion: pre-expansion saves parked near
+    // the OLD realm anchors (±215) now sit in central meadow. Redirect those
+    // to the new far realm spawn instead of stranding the realm ambience.
+    const OLD_ANCHORS = [
+      { id: 'snow' as const, x: -215, z: -215 },
+      { id: 'desert' as const, x: 215, z: 215 },
+      { id: 'floating' as const, x: -215, z: 215 },
+    ];
+    const oldAnchor = saved && savedRealm !== 'valley'
+      ? OLD_ANCHORS.find(a => a.id === savedRealm && Math.hypot(saved.x - a.x, saved.z - a.z) < 120)
+      : undefined;
+    if (oldAnchor && realms.travelTo(oldAnchor.id, player)) {
+      camRig.distance = prefs.cameraDistance;
+      camRig.pitch = 0.28;
+      enterGameCommon();
+      return;
+    }
+    if (saved) {
+      // Re-ground on the resampled heightfield (heights shifted slightly);
+      // floating-island saves legitimately sit well above the terrain.
+      const groundY = terrain.heightAt(saved.x, saved.z) + 1.1;
+      const y = savedRealm === 'floating' && saved.y > groundY + 16 ? saved.y : Math.max(saved.y, groundY);
+      player.teleport(saved.x, y, saved.z);
+    } else player.teleport(spawn.x, spawn.y, spawn.z);
     camRig.distance = prefs.cameraDistance;
     camRig.pitch = 0.28;
     enterGameCommon();

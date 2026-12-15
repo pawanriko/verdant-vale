@@ -16,11 +16,12 @@
 | Category | Files | Size | Notes |
 |---|---:|---:|---|
 | Icons/logo | `public/icons/*`, `public/logo-512.png` | ~0.85 MB | UI/app icons, not 3D scene payload |
-| Textures | `public/assets/textures/*` | measured after generation | procedural original PBR-style detail maps |
-| Env | `public/assets/env/*` | measured after generation | procedural original sky env source |
-| Audio | `public/assets/audio/*` | measured after generation | procedural original ambience loops |
-| Models | `public/assets/models/*` | 0 MB (foundation ready) | glTF/GLB loader wired; add CC0 models within budget |
-| **Total packaged public assets** |  | measured by build script | must stay far below 1 GB; stream remainder |
+| Textures | `public/assets/textures/*` | 308 KB | procedural original PBR-style detail maps |
+| Env | `public/assets/env/*` | 70 KB | PNG equirect + original Radiance `sky.hdr` (actually loaded via PMREM) |
+| Audio | `public/assets/audio/*` | 529 KB | procedural original ambience loops (actually played, realm/river-blended) |
+| Models | `public/assets/models/*` | 4 KB | original `stone-lantern.glb` (actually loaded/placed); gltfpack+meshopt path wired |
+| Decoders | `public/draco/*`, `public/assets/basis/*` | 1.35 MB | local offline Draco + Basis transcoders (no CDN) |
+| **Total packaged public assets** |  | ~2.2 MB of 1 GB (0.21%) | enforced by `scripts/check-asset-budget.mjs` on every build |
 
 ## Size breakdown commands
 ```powershell

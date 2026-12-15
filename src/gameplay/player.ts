@@ -150,6 +150,20 @@ export class Player {
       this.velocity.x += this.tuning.windX * dt;
       this.velocity.z += this.tuning.windZ * dt;
     }
+    // Soft turn-back wind near the world edge: a gentle headwind that grows
+    // toward the boundary (never a visible wall; the hard clamp remains the
+    // last resort at tuning.worldBoundary).
+    {
+      const edge = 860;
+      const push = (v: number, p: number): number => {
+        const over = Math.abs(p) - edge;
+        if (over <= 0) return v;
+        const accel = Math.min(42, over * 0.55);
+        return v - Math.sign(p) * accel * dt;
+      };
+      this.velocity.x = push(this.velocity.x, this.position.x);
+      this.velocity.z = push(this.velocity.z, this.position.z);
+    }
 
     // Dash (F / touch): a short burst along wish or facing direction.
     this.dashCooldown -= dt;

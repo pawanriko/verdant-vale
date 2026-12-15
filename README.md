@@ -52,7 +52,7 @@ rideable grazers. Nothing is timed and nothing can be lost — wander freely.
 
 ## What is built
 
-- **World** — a 1 km × 1 km seeded heightfield with a mountain ring, meandering
+- **World** — a 2 km × 2 km seeded heightfield (4× the original area) with a mountain ring, meandering
   river, floodplain, carved channel, animated shader water and splashes.
 - **Terrain LOD** — chunked distance levels with seam skirts. Near detail and
   the full-resolution Rapier collider remain aligned.
