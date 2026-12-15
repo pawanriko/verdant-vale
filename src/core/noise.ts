@@ -1,61 +1,35 @@
 /**
- * Deterministic value-noise + fBm. Zero dependencies, seeded, and fast enough
- * to generate a 257x257 heightmap in a few milliseconds.
+ * Deterministic simplex noise + fBm (via `simplex-noise`, the maintained
+ * successor to the unpublished fast-noise-lite npm package).
+ *
+ * The public `Noise2D` interface (noise/fbm/ridged + clamp/lerp/smoothstep)
+ * is unchanged, so terrain/vegetation recolibrate nothing. Simplex gives
+ * smoother, isotropic features than the previous value-noise hash.
  */
+import { createNoise2D } from 'simplex-noise';
+
+/** Small deterministic PRNG (mulberry32) used to seed the simplex table. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export class Noise2D {
-  private readonly perm: Uint8Array;
+  private readonly noise2d: (x: number, y: number) => number;
 
   constructor(seed = 1337) {
-    const p = new Uint8Array(256);
-    for (let i = 0; i < 256; i++) p[i] = i;
-
-    // xorshift32 so the same seed always yields the same world.
-    let s = seed >>> 0 || 1;
-    const rand = () => {
-      s ^= s << 13;
-      s ^= s >>> 17;
-      s ^= s << 5;
-      return (s >>> 0) / 4294967296;
-    };
-
-    for (let i = 255; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      const tmp = p[i];
-      p[i] = p[j];
-      p[j] = tmp;
-    }
-
-    this.perm = new Uint8Array(512);
-    for (let i = 0; i < 512; i++) this.perm[i] = p[i & 255];
+    this.noise2d = createNoise2D(mulberry32(seed));
   }
 
-  private static fade(t: number): number {
-    return t * t * t * (t * (t * 6 - 15) + 10);
-  }
-
-  private static lerp(a: number, b: number, t: number): number {
-    return a + (b - a) * t;
-  }
-
-  private hash(ix: number, iy: number): number {
-    return this.perm[(this.perm[ix & 255] + iy) & 255] / 255;
-  }
-
-  /** Value noise in the range [-1, 1]. */
+  /** Simplex noise in the range [-1, 1]. */
   noise(x: number, y: number): number {
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(y);
-    const fx = Noise2D.fade(x - x0);
-    const fy = Noise2D.fade(y - y0);
-
-    const a = this.hash(x0, y0);
-    const b = this.hash(x0 + 1, y0);
-    const c = this.hash(x0, y0 + 1);
-    const d = this.hash(x0 + 1, y0 + 1);
-
-    const top = Noise2D.lerp(a, b, fx);
-    const bottom = Noise2D.lerp(c, d, fx);
-    return Noise2D.lerp(top, bottom, fy) * 2 - 1;
+    return this.noise2d(x, y);
   }
 
   /** Fractal brownian motion. Returns roughly [-1, 1]. */

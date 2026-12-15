@@ -25,6 +25,7 @@
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/share": "^9.0.2",
     "@dimforge/rapier3d-compat": "^0.21.0",
+    "simplex-noise": "^4.0.3",
     "three": "^0.187.0"
   }
 }
