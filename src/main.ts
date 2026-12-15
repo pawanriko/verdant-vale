@@ -144,12 +144,15 @@ async function boot(): Promise<void> {
   });
   const groundDetail = assets.getTexture('ground-detail');
   const rockDetail = assets.getTexture('rock-detail');
+  // Environment lighting: real HDR sky when present, PNG equirect as fallback.
+  const skyHdrTex = assets.getHDR('sky-hdr');
   const skyEnvTex = assets.getTexture('sky-env');
-  if (skyEnvTex) {
-    skyEnvTex.mapping = THREE.EquirectangularReflectionMapping;
-    skyEnvTex.colorSpace = THREE.SRGBColorSpace;
+  const envSource = skyHdrTex ?? skyEnvTex;
+  if (envSource) {
+    envSource.mapping = THREE.EquirectangularReflectionMapping;
+    if (envSource === skyEnvTex) envSource.colorSpace = THREE.SRGBColorSpace;
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const env = pmrem.fromEquirectangular(skyEnvTex).texture;
+    const env = pmrem.fromEquirectangular(envSource).texture;
     scene.environment = env;
     scene.environmentIntensity = 0.28;
     pmrem.dispose();
@@ -369,6 +372,22 @@ async function boot(): Promise<void> {
   camRig.snap(spawn, world, player.collider);
 
   const realms = new RealmPortals(scene, terrain, world, groundBody);
+  // Real GLB prop (original stone lantern, loaded via the asset pipeline):
+  // clones ring the valley portal spawn. Optional at runtime if missing.
+  const lanternGltf = assets.getGLTF('stone-lantern');
+  if (lanternGltf) {
+    const valleySpawn = realms.definitions[0].spawnPosition;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      const lx = valleySpawn.x + Math.cos(a) * 6.5;
+      const lz = valleySpawn.z + Math.sin(a) * 6.5;
+      const lantern = lanternGltf.scene.clone(true);
+      lantern.position.set(lx, terrain.heightAt(lx, lz), lz);
+      lantern.rotation.y = a;
+      lantern.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
+      scene.add(lantern);
+    }
+  }
   let currentRealm: RealmDefinition = realms.definitions[0];
   realms.onTravel = realm => {
     currentRealm = realm;
