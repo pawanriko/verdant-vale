@@ -15,9 +15,9 @@ world, music-like tones, wind and effects are original procedural content.
 ```bash
 npm install
 npm run dev      # Development server
-npm run build    # TypeScript + production bundle
+npm run build    # TypeScript check + Vite production build
 npm run preview  # Serve the production build locally
-npm test         # Player, terrain/grass and save tests
+npm test         # Player, terrain, save, frame-limit, atmosphere tests
 ```
 
 Android (Capacitor): see [`docs/ANDROID.md`](docs/ANDROID.md) — first run
@@ -116,19 +116,21 @@ rideable grazers. Nothing is timed and nothing can be lost — wander freely.
 
 ## Performance notes
 
-The production bundle is about 5.0 MB minified (1.84 MB gzip), dominated by
-Three.js and Rapier WASM; there are no texture or model downloads.
+The production JS bundle is ~5.33 MB minified (~1.89 MB gzip) plus ~1.0 MB of
+local asset-pipeline WASM/decoder files (Draco/Basis) and a 12.7 MB packaged HDR
+sky (`public/assets/sky/env.hdr`, lazy-loaded). The core render/audio/game code
+is bundled; real-asset loading goes through a manifest-driven loader with real
+progress and optional fallbacks (`src/world/asset-loader.ts`).
 
-Measured during development on an Intel HD 4000 laptop (earlier build), the
+Measured during development on an older Intel HD 4000 laptop (earlier build),
 terrain/grass LOD reduced typical views from roughly 295k triangles to about
-75k–109k, usually with 51–65 draw calls. The current build adds day/night,
-weather, realms and optional bloom; Balanced preset bypasses the post chain
-entirely for weaker phones. FPS limits (60/90/120/144) and adaptive resolution
-are built in, but **no phone FPS claim is made yet**: the headless Android QA
+75k-109k, usually with 51-65 draw calls. The current build adds day/night,
+weather, realms, post-processing and asset streaming. Balanced preset bypasses
+the post chain for weaker phones; FPS limits (Display/60/90/120/144) and
+adaptive resolution are built in. **No phone FPS claim is made yet**: browser QA
 proved function with zero console errors, not frame rate. Test on real
 120/144 Hz hardware and tune presets from measured frame times
 (see `docs/ANDROID.md`).
-
 ## Project layout
 
 ```text

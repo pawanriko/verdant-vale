@@ -1,4 +1,4 @@
-# Logs
+﻿# Logs
 logs
 *.log
 npm-debug.log*
@@ -12,6 +12,13 @@ dist
 dist-ssr
 *.local
 
+# Local QA artifacts/screenshots (generated during playtest; not shipped)
+artifacts/screenshots/
+_qa_*.cjs
+_qa_*.mjs
+_sizes.py
+_fix4_icons.py
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -22,3 +29,5 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+
