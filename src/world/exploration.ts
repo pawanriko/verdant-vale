@@ -297,6 +297,10 @@ export class Exploration {
   /** Outer-region landmarks on the 2 km map (giant tree, castle spires, …). */
   readonly landmarkPositions: THREE.Vector3[] = [];
   readonly landmarkIds: string[] = [];
+  /** Mid-route POIs (rest spots, route ruins, lakes) between districts. */
+  readonly routePositions: THREE.Vector3[] = [];
+  readonly routeIds: string[] = [];
+  private readonly routeLakes: THREE.Vector3[] = [];
   private readonly landmarkToasts: string[] = [];
   readonly villagePosition = new THREE.Vector3();
   readonly cavePosition = new THREE.Vector3();
@@ -443,6 +447,55 @@ export class Exploration {
       reserved.push(found);
     }
 
+    // Mid-route POIs along each spawn→district trail (the recharge routes):
+    // rest spots, waymarker ruins and still lakes fill the long walks/flights
+    // between the centre and the quadrant districts.
+    const routeAnchors = [
+      { x: -500, z: -500 }, { x: 500, z: 500 }, { x: -500, z: 500 }, { x: 500, z: -500 },
+    ];
+    let restIndex = 0;
+    for (let ri = 0; ri < routeAnchors.length; ri++) {
+      const anchor = routeAnchors[ri];
+      const dx = anchor.x - spawn.x;
+      const dz = anchor.z - spawn.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len, uz = dz / len;
+      const px = -uz, pz = ux;
+      const at = (t: number, off: number) => ({
+        x: spawn.x + dx * t + px * off,
+        z: spawn.z + dz * t + pz * off,
+      });
+      const flip = ri % 2 === 0 ? 1 : -1;
+      for (const [t, off] of [[0.35, 28 * flip], [0.72, -26 * flip]] as const) {
+        const c = at(t, off);
+        const found = this.findSpot(c.x, c.z, {
+          radius: 50, minRiverDist: 36, maxSlope: 2.4, avoid: reserved, avoidDist: 30, attempts: 150,
+        });
+        this.routePositions.push(found);
+        this.routeIds.push(`rest-${restIndex++}`);
+        reserved.push(found);
+      }
+      {
+        const c = at(0.55, -32 * flip);
+        const found = this.findSpot(c.x, c.z, {
+          radius: 50, minRiverDist: 36, maxSlope: 3.0, avoid: reserved, avoidDist: 32, attempts: 150,
+        });
+        this.routePositions.push(found);
+        this.routeIds.push(`route-ruin-${ri}`);
+        reserved.push(found);
+      }
+      {
+        const c = at(0.48, 48 * flip);
+        const found = this.findSpot(c.x, c.z, {
+          radius: 45, minRiverDist: 30, maxSlope: 2.2, avoid: reserved, avoidDist: 30, attempts: 130,
+        });
+        this.routePositions.push(found);
+        this.routeIds.push(`route-lake-${ri}`);
+        this.routeLakes.push(found);
+        reserved.push(found);
+      }
+    }
+
     // Lore notes closer in, along likely walking lines.
     const noteAnchors = [
       { angle: 1.1, dist: 55 }, { angle: 2.4, dist: 120 }, { angle: 3.8, dist: 70 }, { angle: 5.1, dist: 150 },
@@ -552,6 +605,7 @@ export class Exploration {
     this.buildMurals(staticParts);
     this.buildCave(staticParts, rng);
     this.buildLandmarks(staticParts);
+    this.buildRoutePOIs(staticParts);
     this.buildDock(staticParts);
 
     const staticGeo = mergeGeometries(staticParts, false);
@@ -701,6 +755,18 @@ export class Exploration {
         const dx = px - p.x;
         const dz = pz - p.z;
         if (dx * dx + dz * dz < 144 && Math.abs(py - p.y) <= 8) this.discover(this.landmarkIds[i], this.landmarkToasts[i]);
+      }
+      for (let i = 0; i < this.routePositions.length; i++) {
+        const p = this.routePositions[i];
+        const dx = px - p.x;
+        const dz = pz - p.z;
+        if (dx * dx + dz * dz < 100 && Math.abs(py - p.y) <= 7) {
+          const id = this.routeIds[i];
+          const toast = id.startsWith('rest-') ? 'A quiet rest spot on the trail.'
+            : id.startsWith('route-ruin') ? 'Route ruins — old waymarkers.'
+            : 'A still lake along the trail.';
+          this.discover(id, toast);
+        }
       }
     }
 
@@ -1008,6 +1074,73 @@ export class Exploration {
         this.addCylinderCollider(pos.x, pos.y + 3, pos.z, 3, 3.4);
       }
     }
+  }
+
+  /** Mid-route dressing: rest-spot stone circles + lanterns, waymarker ruins, still lakes. */
+  private buildRoutePOIs(parts: THREE.BufferGeometry[]): void {
+    const rand = mulberry32(20240);
+    for (let i = 0; i < this.routePositions.length; i++) {
+      const pos = this.routePositions[i];
+      const id = this.routeIds[i];
+      const yaw = rand() * Math.PI * 2;
+      if (id.startsWith('rest-')) {
+        this.addLocalPart(parts, new THREE.CylinderGeometry(2.7, 2.9, 0.25, 14), '#a99f8d', pos, yaw, 0, 0.12, 0);
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + rand() * 0.3;
+          const stone = new THREE.DodecahedronGeometry(0.55, 0);
+          stone.scale(1, 0.65, 1);
+          this.addLocalPart(parts, stone, '#8b877d', pos, yaw, Math.cos(a) * 3.4, 0.3, Math.sin(a) * 3.4, a);
+        }
+        this.addLocalPart(parts, new THREE.CylinderGeometry(0.09, 0.13, 2.4, 5), '#6d675c', pos, yaw, 2.4, 1.2, 0);
+        this.addLocalPart(parts, new THREE.BoxGeometry(0.5, 0.44, 0.5), '#e8d9a8', pos, yaw, 2.4, 2.55, 0, yaw);
+        this.addLocalPart(parts, new THREE.ConeGeometry(0.5, 0.42, 4), '#57534c', pos, yaw, 2.4, 2.95, 0, yaw + Math.PI / 4);
+        this.addCylinderCollider(pos.x + Math.cos(yaw) * 2.4, pos.y + 1.2, pos.z - Math.sin(yaw) * 2.4, 1.2, 0.35);
+      } else if (id.startsWith('route-ruin')) {
+        const specs = [
+          { x: -3.2, z: 0, h: 5.2, rz: 0.1 }, { x: 0.4, z: 2.2, h: 3.4, rz: -0.07 }, { x: 3.6, z: -1.2, h: 4.4, rz: 0.19 },
+        ];
+        for (const s of specs) {
+          this.addLocalPart(parts, new THREE.BoxGeometry(0.95, s.h, 0.95), '#9a917f', pos, yaw, s.x, s.h / 2 - 0.3, s.z, yaw + s.x, 0, s.rz);
+          this.addLocalPart(parts, new THREE.BoxGeometry(1.5, 0.5, 1.5), '#8b8d86', pos, yaw, s.x, 0.2, s.z, yaw + s.x);
+        }
+        this.addLocalPart(parts, new THREE.BoxGeometry(6.4, 0.75, 1.05), '#a39a86', pos, yaw, 0.2, 4.9, 0.4, yaw + 0.1, 0, 0.05);
+        for (let k = 0; k < 5; k++) {
+          const a = rand() * Math.PI * 2;
+          this.addLocalPart(parts, new THREE.DodecahedronGeometry(0.7, 0), '#8f8878', pos, yaw, Math.cos(a) * (3 + rand() * 2.5), 0.3, Math.sin(a) * (3 + rand() * 2.5), a);
+        }
+        this.addCylinderCollider(pos.x, pos.y + 2, pos.z, 2, 1.1);
+      }
+    }
+    // Still lakes: terrain-following discs with a radial alpha edge.
+    const lakeCanvas = document.createElement('canvas');
+    lakeCanvas.width = lakeCanvas.height = 128;
+    const lctx = lakeCanvas.getContext('2d')!;
+    const grad = lctx.createRadialGradient(64, 64, 8, 64, 64, 64);
+    grad.addColorStop(0, 'rgb(255,255,255)');
+    grad.addColorStop(0.75, 'rgb(230,230,230)');
+    grad.addColorStop(1, 'rgb(0,0,0)');
+    lctx.fillStyle = grad;
+    lctx.fillRect(0, 0, 128, 128);
+    const lakeAlpha = new THREE.CanvasTexture(lakeCanvas);
+    this.routeLakes.forEach((pos, i) => {
+      const geo = new THREE.CircleGeometry(16, 28);
+      geo.rotateX(-Math.PI / 2);
+      const positions = geo.getAttribute('position');
+      for (let v = 0; v < positions.count; v++) {
+        const wx = pos.x + positions.getX(v);
+        const wz = pos.z + positions.getZ(v);
+        positions.setXYZ(v, wx, this.terrain.heightAt(wx, wz) + 0.14, wz);
+      }
+      geo.computeVertexNormals();
+      const lake = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: '#5fa8c4', roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.9,
+        alphaMap: lakeAlpha, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+      }));
+      lake.name = `route-lake-${i}`;
+      lake.receiveShadow = true;
+      lake.renderOrder = 1;
+      this.group.add(lake);
+    });
   }
 
   private buildShrines(parts: THREE.BufferGeometry[], litShrines: ReadonlySet<string>): void {

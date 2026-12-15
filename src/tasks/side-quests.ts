@@ -125,6 +125,18 @@ export class SideQuests {
     }
   }
 
+  /** Route discoveries (rest spots / waymarker ruins / lakes between districts). */
+  onRoute(): void {
+    const count = this.progress.discoveries.filter(
+      d => d.startsWith('rest-') || d.startsWith('route-'),
+    ).length;
+    const claimed = this.tryClaimQuest('wayfarer', count >= 4);
+    if (!claimed) return;
+    this.persist();
+    this.hooks.award(150, 80);
+    this.hooks.toast('Side quest complete: Wayfarer — 4 trail discoveries between districts. (+150 XP, +80 sunshards)');
+  }
+
   onDiscover(id: string): void {
     const added = this.addUnique(this.progress.discoveries, id);
     const claimed = this.tryClaimQuest('explorer', this.uniqueCount(this.progress.discoveries) >= 4);

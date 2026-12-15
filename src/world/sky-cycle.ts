@@ -85,6 +85,13 @@ export class SkyCycle {
   private readonly lightDirection = new THREE.Vector3(0, 1, 0);
   private elapsed = 0;
   private disposed = false;
+  /** Graphics-quality fog range scale (far view on capable devices). */
+  private fogScale = 1;
+
+  /** Scales fog far distance: <1 pulls fog in (perf), >1 reveals landmarks. */
+  setFogScale(scale: number): void {
+    this.fogScale = Math.min(1.6, Math.max(0.55, Number.isFinite(scale) ? scale : 1));
+  }
 
   // Parsed realm colours, re-parsed only when the source strings change.
   private readonly realmSkyTop = new THREE.Color('#87b5d9');
@@ -403,8 +410,8 @@ export class SkyCycle {
     const baseFar = realm.fogFar !== undefined && realm.fogFar > 0 ? realm.fogFar : DEFAULT_FOG_FAR;
     const nearRatio = weather.fogNear > 0 ? clamp01(weather.fogNear / DEFAULT_FOG_NEAR) : 1;
     const farRatio = weather.fogFar > 0 ? clamp01(weather.fogFar / DEFAULT_FOG_FAR) : 1;
-    let fogNear = baseNear * Math.max(nearRatio, 0.03);
-    let fogFar = baseFar * Math.max(farRatio, 0.05);
+    let fogNear = baseNear * Math.max(nearRatio, 0.03) * (0.7 + this.fogScale * 0.3);
+    let fogFar = baseFar * Math.max(farRatio, 0.05) * this.fogScale;
     fogNear *= 1 - 0.1 * night;
     fogFar *= 1 - 0.18 * night;
     if (fogFar < fogNear + 10) fogFar = fogNear + 10;

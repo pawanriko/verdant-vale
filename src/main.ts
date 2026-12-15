@@ -134,6 +134,7 @@ async function boot(): Promise<void> {
   scene.add(sun);
   scene.add(sun.target);
   const skyCycle = new SkyCycle(scene, sun, hemi, scene.fog as THREE.Fog);
+  skyCycle.setFogScale(prefs.quality === 'balanced' ? 0.78 : prefs.quality === 'ultra' ? 1.35 : 1);
 
   // --- Realism foundation: streamed assets (real progress, non-blocking optional) ---
   setProgress(18, 'Loading realism assets...');
@@ -338,7 +339,11 @@ async function boot(): Promise<void> {
       recentDiscovery = 1;
       journey.showMessage(`Found ${material} (+1)`);
     },
-    onDiscover: id => { sideQuests?.onDiscover(id); recentDiscovery = 1; },
+    onDiscover: id => {
+      sideQuests?.onDiscover(id);
+      if (id.startsWith('rest-') || id.startsWith('route-')) sideQuests?.onRoute();
+      recentDiscovery = 1;
+    },
     onVendor: buyVendor,
     onForge: () => {
       if (!progress.gear.windCharm && progress.materials.feather >= 3 && progress.materials.bloom >= 2) craftItem('windCharm');
@@ -485,6 +490,13 @@ async function boot(): Promise<void> {
       label: ({ 'giant-tree': 'Great Tree', 'castle-spires': 'Castle Spires', 'broken-obelisks': 'Broken Obelisks', 'sky-crystals': 'Sky Crystals' } as Record<string, string>)[exploration.landmarkIds[i]] ?? exploration.landmarkIds[i],
       color: '#c3a6ff', active: false,
     })),
+    ...exploration.routePositions.map((p, i) => ({
+      id: exploration.routeIds[i], fastTravel: false,
+      x: p.x, z: p.z,
+      label: exploration.routeIds[i].startsWith('rest-') ? 'Rest spot'
+        : exploration.routeIds[i].startsWith('route-ruin') ? 'Route ruins' : 'Still lake',
+      color: '#ffd98a', active: false,
+    })),
     spiritMarker,
     waypointMarker,
   ];
@@ -554,6 +566,9 @@ async function boot(): Promise<void> {
     prefs.quality = next.quality;
     const tier: 'low' | 'high' | 'ultra' = next.quality === 'balanced' ? 'low' : next.quality === 'ultra' ? 'ultra' : 'high';
     terrain.setQuality(tier);
+    // View distance by quality: fog range scales so far landmarks read on
+    // capable devices without paying for them on weaker ones.
+    skyCycle.setFogScale(next.quality === 'balanced' ? 0.78 : next.quality === 'ultra' ? 1.35 : 1);
     if (tier !== grassTier) {
       grass.mesh.removeFromParent();
       grass.mesh.geometry.dispose();
