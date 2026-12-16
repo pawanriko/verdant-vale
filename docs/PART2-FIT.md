@@ -1,5 +1,8 @@
 # PART 2 — 10-repo fit check
 
+**Historical notes.** See [Thread of Winds](THREAD-REPORT.md) for the current
+repository decisions, FastNoise Lite, actual compressed assets and size checks.
+
 Verdict key: **direct** = used at runtime · **tool** = build/authoring-time ·
 **reference** = technique only, cannot drop into Three.js/TS · **skip** = evaluated, not used (reason given).
 

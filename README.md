@@ -1,11 +1,11 @@
 # Verdant Vale
 
-A peaceful browser exploration game with an original botanical traveller,
-cape flight and a painterly valley. Gather light, restore four wind gardens,
-and wander freely. There is no combat, no enemies and no death. All character,
-world, music-like tones, wind and effects are original procedural content.
+Aira inherits a blank Wind Map and follows a broken thread across five worlds.
+Meet Dada Moru in Verdant Vale, then follow the gold diamond. Open **Journal**
+for the current chapter and **Call** for pets and unlocked rides. Restore the
+wind gardens at your own pace. There is no combat.
 
-> **Status:** Android-first playable build — flight, four realms, day/night,
+> **Status:** [Thread of Winds build and verification](docs/THREAD-REPORT.md) — flight, five worlds, day/night,
 > weather, live/full map, characters/customisation and full settings. See
 > [`docs/PLAN.md`](docs/PLAN.md), [`docs/WORLD-ROUTE.md`](docs/WORLD-ROUTE.md)
 > and [`docs/ANDROID.md`](docs/ANDROID.md).
@@ -20,8 +20,8 @@ npm run preview  # Serve the production build locally
 npm test         # Player, terrain, save, frame-limit, atmosphere tests
 ```
 
-Android (Capacitor): see [`docs/ANDROID.md`](docs/ANDROID.md) — first run
-`npm run cap:add` on a machine with JDK 17 + Android SDK, then `npm run cap:sync`.
+Android (Capacitor): the native project is checked in. Use JDK 21 and Android SDK,
+run `npm run cap:sync`, then `./gradlew assembleDebug` from `android/`.
 
 Controls: **click** to capture the mouse, **WASD** move, **Shift** run,
 **Space** jump / hold to glide / tap in air to flap, **E** interact,
