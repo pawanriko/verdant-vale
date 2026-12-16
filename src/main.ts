@@ -468,7 +468,7 @@ async function boot(): Promise<void> {
           try {
             const { Filesystem, Directory } = await import('@capacitor/filesystem');
             const written = await Filesystem.writeFile({
-              path: `verdant-vale-photo-${Date.now()}.png`,
+              path: 'verdant-vale-share.png',
               data: dataUrl.split(',')[1] ?? '',
               directory: Directory.Cache,
             });
@@ -622,6 +622,10 @@ async function boot(): Promise<void> {
 
   // --- Input --------------------------------------------------------------
   const input = new Input(canvas);
+  input.onZoom=delta=>{
+    if(gameState==='playing'&&!photo.enabled&&!preferences.paused)
+      prefs.cameraDistance=THREE.MathUtils.clamp(prefs.cameraDistance+delta,4.5,9.5);
+  };
   const frameStats = new FrameStats();
   const applyPixelRatio = () => {
     const cap = prefs.quality === 'economy' ? .75 : prefs.quality === 'balanced' ? 1 : prefs.quality === 'ultra' ? 2 : 1.5;
@@ -1248,6 +1252,10 @@ async function boot(): Promise<void> {
     spiritMarker.active = journey.completed === 1;
     waypointMarker.x = progress.waypoint?.x ?? NaN;
     waypointMarker.z = progress.waypoint?.z ?? NaN;
+    if(biomeIndex===1&&minimap.fullMapOpen){
+      minimap.route=['sona','flock0','flock1','flock2']
+        .filter((_,n)=>progress.thread.flags.includes(`step-1-${n}`)).map(k=>story.targets[k]);
+    }
     minimap.update(renderDt, player, mapMarkers.concat(story.markers), prefs.mapVisible);
     traveller.update(renderDt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting, exploration.boating || mountedAnimal !== null || !!rides.riding, player.tuning.windX, player.tuning.windZ);
     if(gameState==='playing'&&!photo.enabled)camRig.distance=THREE.MathUtils.damp(camRig.distance,rides.riding?Math.max(11,prefs.cameraDistance):prefs.cameraDistance,4,renderDt);

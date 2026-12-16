@@ -121,6 +121,55 @@ fs.mkdirSync(root,{recursive:true});
        fs.writeFileSync(root+id+'-'+j+'.png',Buffer.from(png.split(',')[1],'base64'));
      }
    }
+   if(id.includes('finish')){
+     const frames=async label=>console.log(label,await page.evaluate(async()=>{
+       const v=window.__vv,t=[];
+       for(let j=0;j<12;j++)t.push(await new Promise(requestAnimationFrame));
+       const d=t.slice(2).map((n,k)=>n-t[k+1]).sort((a,b)=>a-b);
+       return [v.renderer.info.render.calls,v.renderer.info.render.triangles,d[5],d[9]];
+     }));
+     if(!id.includes('resume'))await frames('spawn');
+     await page.keyboard.press('Control');
+     await shoot('controls-'+i);
+     await page.evaluate(()=>window.__vv.minimap.setOpen(true));
+     await shoot('fit-'+i);
+     const r=await page.locator('#full-map-canvas').boundingBox();
+     await page.mouse.move(r.x+r.width/2,r.y+r.height/2);
+     await page.mouse.wheel(0,-1150);
+     await page.waitForFunction(()=>window.__vv.minimap.zoom>8);
+     await shoot('zoom-'+i);
+     await page.mouse.down();
+     await page.mouse.move(r.x+r.width*.62,r.y+r.height*.45,{steps:4});
+     await page.mouse.up();
+     assert.equal(await page.evaluate(()=>window.__vv.journey.save.progress.waypoint),null);
+     await page.mouse.click(r.x+r.width*.8,r.y+r.height*.8);
+     assert.ok(await page.evaluate(()=>window.__vv.journey.save.progress.waypoint));
+     await page.evaluate(()=>window.__vv.minimap.setOpen(false));
+     if(!i){
+       await page.setViewportSize({width:390,height:844});
+       await shoot('rotate');
+       await page.setViewportSize({width:844,height:390});
+       for(const [key,t] of Object.entries({dawn:.26,noon:.5,sunset:.73,night:.95})){
+         const data=await page.evaluate(t=>{
+           const v=window.__vv;
+           v.skyCycle.setTimeOfDay(t);
+           v.skyCycle.update(.2,v.weather.getSnapshot(),v.biome.ambience,v.player.position);
+           v.post.render(v.scene,v.camRig.camera);
+           return v.renderer.domElement.toDataURL().split(',')[1];
+         },t);
+         fs.writeFileSync(root+key+'.png',Buffer.from(data,'base64'));
+       }
+     }
+     for(const key of ['middle','capital']){
+       await page.evaluate(key=>{
+         const v=window.__vv,p=key==='middle'?{x:32,z:0}:v.sites.capital;
+         const z=p.z+(key==='middle'?0:25);
+         v.player.teleport(p.x,v.terrain.heightAt(p.x,z)+1,p.z+(key==='middle'?0:25));
+         v.camRig.yaw=0;v.camRig.snap(v.player.position,v.world,v.player.collider);
+       },key);
+       await frames(key);
+     }
+   }
    if(id.endsWith('atlas')){
      await page.evaluate(()=>window.__vv.minimap.setOpen(true));
      await shoot('atlas-'+i);

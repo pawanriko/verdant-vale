@@ -1,4 +1,5 @@
 import './home-screen.css';
+import {currentSlot} from '../core/save.ts';
 
 export interface HomeHooks {
   /** Play = start fresh (main confirms/resets when progress exists). */
@@ -40,7 +41,7 @@ export class HomeScreen {
         </div>
         <div class="home-credits" id="home-fresh-panel" hidden>
           <h2>Start fresh?</h2>
-          <p>Play begins a new journey and erases the progress saved on this device (gardens, light, sunshards and unlocks). Continue keeps everything exactly as you left it.</p>
+          <p>Play replaces the journey in slot ${currentSlot()}. Continue keeps your progress.</p>
           <button type="button" id="home-fresh-begin" class="home-btn home-btn-primary">Begin fresh</button>
           <button type="button" id="home-fresh-keep" class="home-btn">Keep playing</button>
         </div>
@@ -59,6 +60,18 @@ export class HomeScreen {
         </div>
       </div>`;
     document.body.append(this.root);
+    const slots=document.createElement('select');
+    slots.id='save-slot';
+    slots.setAttribute('aria-label','Save slot');
+    for(const n of [1,2,3])slots.add(new Option(`Slot ${n}`,String(n)));
+    slots.value=String(currentSlot());
+    slots.onchange=()=>{
+      try{
+        localStorage.setItem('vale-slot',slots.value);
+        location.reload();
+      }catch{slots.value=String(currentSlot());slots.disabled=true}
+    };
+    this.root.append(slots);
     const q = <T extends HTMLElement>(id: string) => this.root.querySelector<T>(id)!;
     this.continueButton = q<HTMLButtonElement>('#home-continue');
     this.creditsPanel = q('#home-credits-panel');

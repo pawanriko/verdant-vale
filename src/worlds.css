@@ -8,6 +8,51 @@ body.restored #game { filter:saturate(1.34) contrast(1.08) }
 #worlds button:disabled {color:#c9d0cd;background:#173331;border-color:#cccccc22}
 #worlds button[aria-current=true] {background:#91692766;color:#ffdc85}
 #rotate {display:none}
+#map-tools {grid-row:2;display:flex;gap:5px;align-items:center;margin-bottom:6px}
+#map-tools span {font:12px/1.4 system-ui;color:#dbeacc;margin-left:6px}
+#map-tools button,#save-slot {color:#ffecbd;background:#163833df;border:1px solid #e6c88070;border-radius:14px;min-width:44px;min-height:44px;font:600 16px system-ui}
+#save-slot {position:absolute;top:max(12px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));padding:0 12px}
+#worlds {grid-column:3;grid-row:2;min-width:160px}
+#full-map-panel {grid-template-columns:auto minmax(144px,15vw) minmax(160px,20vw)}
+#map-tools {grid-column:2;flex-wrap:wrap;align-content:center;justify-content:center}
+#map-tools span {width:100%;text-align:center}
+@media(max-width:740px){
+  #full-map-panel {grid-template-columns:auto 108px 148px;column-gap:6px;padding:8px!important}
+  #worlds {min-width:0}
+  .full-map-coords {display:none}
+  #full-map-panel canvas {width:min(46vw,calc(100dvh - 120px))!important}
+}
+.stick-zone {position:absolute;bottom:0;left:0;width:34%;height:53%;pointer-events:auto;touch-action:none}
+.left-handed .stick-zone {left:auto;right:0}
+.touch-controls :is(.touch-stick,.touch-action-btn),body .hud-icon-button,body #journal,body #whistle {
+  background:linear-gradient(145deg,#25494488,#102e3399);
+  border:1px solid #ffe6af99;box-shadow:inset 0 1px #ffffff30,0 3px 12px #08202226;
+  color:#fff6da;text-shadow:0 1px 3px #081c21;backdrop-filter:blur(4px)
+}
+.touch-controls .touch-action-btn svg {width:22px;height:22px}
+.touch-controls .touch-stick {pointer-events:none}
+body.ui-idle :is(#journal,#whistle){opacity:.38}
+@media(orientation:landscape){
+  body #minimap {top:max(10px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));width:76px;height:76px}
+  body #journey-hud {left:calc(max(12px,env(safe-area-inset-left)) + 84px);top:max(10px,env(safe-area-inset-top));background:#102f3699;width:min(210px,23vw);padding:6px}
+  body #hud-compass {top:max(6px,env(safe-area-inset-top));width:min(24vw,204px);height:23px}
+  body #area-name {top:calc(max(6px,env(safe-area-inset-top)) + 27px)}
+  body #objective {top:calc(max(10px,env(safe-area-inset-top)) + 84px);left:max(12px,env(safe-area-inset-left));transform:none;max-width:40vw;background:#102f36ad;font-size:12px}
+  body .hud-icon-button {width:44px;height:44px}
+  body #journey-hud .hud-main {grid-template-columns:minmax(0,1fr)}
+  body #journey-hud .eyebrow,body #player-name {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body #journey-hud .eyebrow {letter-spacing:.13em}
+  body #journey-hud #cape-energy {min-width:0;width:0}
+  body #journey-hud label {display:none}
+  body.ui-idle :is(#journey-hud,#objective,#minimap,#hud-compass){opacity:.48}
+  body #journal,body #whistle {bottom:max(12px,env(safe-area-inset-bottom))}
+}
+@media(orientation:landscape) and (max-width:740px){
+  body #journey-hud .eyebrow,body #journey-hud label {display:none}
+  body #cape-energy {width:11vw}
+  body #journey-hud {width:21vw}
+  body #hud-compass {width:19vw}
+}
 @media (orientation:portrait) {
   #rotate {display:grid;place-content:center;justify-items:center;gap:18px;position:fixed;inset:0;z-index:10000;background:radial-gradient(ellipse at top,#265d51,#0e211e);color:#ffe6aa;font:22px Georgia;text-align:center}
   #rotate img {width:112px;border-radius:26px}

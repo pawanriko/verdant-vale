@@ -13,6 +13,7 @@ export class Input {
   private rest = false;
   private touchControls?: TouchControlsHandle;
   lookSensitivity = 1;
+  onZoom?: (delta:number)=>void;
   movementSensitivity = 1;
   stickDeadzone = 0.12;
   invertY = false;
@@ -28,6 +29,7 @@ export class Input {
     if (touch) this.touchControls = createTouchControls(element, {
       move: (x, y) => { this.touchAxis = { x, y }; if (x || y) this.rest = false; },
       look: (x, y) => { this.lookDelta.x += x; this.lookDelta.y += y; },
+      zoom: delta=>{if(!this.suspended)this.onZoom?.(delta)},
       action: (code, down) => this.setAction(code, down, this.touchKeys),
     });
 

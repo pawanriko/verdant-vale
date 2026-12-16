@@ -58,6 +58,74 @@ export class Minimap {
   private elapsed = 0;
   private lastPlayer: Player | null = null;
   private lastMarkers: readonly MapMarker[] = NO_MARKERS;
+  route: {x:number;z:number}[] = [];
+  private zoom=1;
+  private left=0;
+  private top=0;
+  private vx=0;
+  private vy=0;
+  private dragged=false;
+  private fingers=new Map<number,PointerEvent>();
+
+  private project(m:number,offset:number){
+    return (m/this.terrainSize+.5)*FULL_SIZE*this.zoom+offset;
+  }
+  private transform(x:number,y:number,scale:number,dx=0,dy=0){
+    const next=clamp(this.zoom*scale,1,12);
+    const min=FULL_SIZE*(1-next);
+    this.left=clamp(x+dx-(x-this.left)*next/this.zoom,min,0);
+    this.top=clamp(y+dy-(y-this.top)*next/this.zoom,min,0);
+    this.zoom=next;
+    if(this.lastPlayer)this.drawFullMap(this.lastPlayer,this.lastMarkers);
+  }
+  private gestures(){
+    const c=this.fullCanvas;
+    c.style.touchAction='none';
+    c.onwheel=e=>{
+      e.preventDefault();
+      this.vx=this.vy=0;
+      const k=FULL_SIZE/c.getBoundingClientRect().width;
+      this.transform(e.offsetX*k,e.offsetY*k,Math.exp(-e.deltaY*.002));
+    };
+    c.onpointerdown=e=>{
+      if(this.fingers.size>=2)return;
+      c.setPointerCapture(e.pointerId);
+      this.dragged=this.fingers.size>0;
+      this.fingers.set(e.pointerId,e);
+      this.vx=this.vy=0;
+    };
+    c.onpointermove=e=>{
+      const old=this.fingers.get(e.pointerId);
+      if(!old)return;
+      const dx=e.clientX-old.clientX,dy=e.clientY-old.clientY;
+      if(!this.dragged&&Math.hypot(dx,dy)<5)return;
+      this.dragged=true;
+      this.fingers.set(e.pointerId,e);
+      const other=[...this.fingers.values()].find(p=>p!==e);
+      const r=c.getBoundingClientRect(),k=FULL_SIZE/r.width;
+      if(other){
+        const x=other.clientX-old.clientX,y=other.clientY-old.clientY;
+        this.transform((old.clientX+x/2-r.left)*k,(old.clientY+y/2-r.top)*k,
+          Math.hypot(x-dx,y-dy)/Math.max(1,Math.hypot(x,y)),dx*k/2,dy*k/2);
+      }else{
+        const dt=Math.max(12,e.timeStamp-old.timeStamp);
+        this.vx=clamp(dx*k/dt,-2,2);this.vy=clamp(dy*k/dt,-2,2);
+        this.transform(0,0,1,dx*k,dy*k);
+      }
+    };
+    c.onlostpointercapture=c.onpointercancel=c.onpointerup=e=>{
+      if(!this.fingers.delete(e.pointerId))return;
+      if(e.type!=='pointerup'||matchMedia('(prefers-reduced-motion: reduce)').matches)this.vx=this.vy=0;
+    };
+    const tools=document.createElement('div');
+    tools.id='map-tools';
+    tools.innerHTML='<button aria-label="Zoom out">−</button><button aria-label="Zoom in">+</button><button>Fit</button><span>◆ Story · ◇ Travel<br>Residents in teal · Tap to pin</span>';
+    tools.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{
+      this.vx=this.vy=0;
+      this.transform(FULL_SIZE/2,FULL_SIZE/2,[.5,2,0][i]);
+    });
+    this.panel.append(tools);
+  }
 
   private readonly onCanvasClick = (): void => {
     this.setOpen(true);
@@ -73,17 +141,17 @@ export class Minimap {
     if (event.target === this.overlay) this.setOpen(false);
   };
   private readonly onFullCanvasClick = (event: MouseEvent): void => {
-    if (!this.openFull || this.disposed) return;
+    if (!this.openFull || this.disposed || this.dragged) return;
     const rect = this.fullCanvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     // Click offset in displayed pixels -> internal FULL_SIZE pixels -> world.
     const internalX = ((event.clientX - rect.left) / rect.width) * FULL_SIZE;
     const internalY = ((event.clientY - rect.top) / rect.height) * FULL_SIZE;
-    const worldX = (internalX / FULL_SIZE - 0.5) * this.terrainSize;
-    const worldZ = (internalY / FULL_SIZE - 0.5) * this.terrainSize;
+    const worldX = ((internalX-this.left) / (FULL_SIZE*this.zoom) - 0.5) * this.terrainSize;
+    const worldZ = ((internalY-this.top) / (FULL_SIZE*this.zoom) - 0.5) * this.terrainSize;
 
     let nearest: MapMarker | null = null;
-    let nearestDistSq = 26 * 26;
+    let nearestDistSq = (13*this.terrainSize/(rect.width*this.zoom))**2;
     for (const marker of this.lastMarkers) {
       if (!marker.fastTravel || !Number.isFinite(marker.x) || !Number.isFinite(marker.z)) continue;
       const dx = marker.x - worldX;
@@ -192,6 +260,7 @@ export class Minimap {
     this.panel.style.boxShadow = '0 20px 80px rgba(0, 0, 0, 0.55)';
     this.panel.style.maxWidth = '94vw';
     this.panel.append(header, this.fullCanvas);
+    this.gestures();
 
     this.fullCanvas.style.display = 'block';
     this.fullCanvas.style.width = 'min(720px, 92vw, calc(100dvh - 130px))';
@@ -231,6 +300,8 @@ export class Minimap {
   setOpen(open: boolean): void {
     if (this.disposed) return;
     this.openFull = open;
+    this.fingers.clear();
+    this.vx=this.vy=0;
     this.overlay.hidden = !open;
     this.overlay.style.display = open ? 'grid' : 'none';
     this.canvas.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -270,7 +341,13 @@ export class Minimap {
     }
     // Full map redraws on every update while open (spec), regardless of
     // the minimap throttle / visibility flag.
-    if (needFull) this.drawFullMap(player, this.lastMarkers);
+    if (needFull) {
+      if(!this.fingers.size&&Math.hypot(this.vx,this.vy)>.01){
+        const decay=Math.exp(-dt*9),step=(1-decay)*1000/9;
+        this.transform(0,0,1,this.vx*step,this.vy*step);
+        this.vx*=decay;this.vy*=decay;
+      }else this.drawFullMap(player, this.lastMarkers);
+    }
   }
 
   dispose(): void {
@@ -453,44 +530,56 @@ export class Minimap {
   private drawFullMap(player: Player, markers: readonly MapMarker[]): void {
     const ctx = this.fullCtx;
     const size = FULL_SIZE;
-    ctx.drawImage(this.fullBackground, 0, 0);
+    ctx.drawImage(this.fullBackground,this.left,this.top,size*this.zoom,size*this.zoom);
+    if(this.route.length>1){
+      ctx.save();
+      ctx.beginPath();
+      for(const p of this.route)ctx.lineTo(this.project(p.x,this.left),this.project(p.z,this.top));
+      ctx.strokeStyle='#fff6b7';ctx.shadowColor='#ffc360';ctx.shadowBlur=9;ctx.lineWidth=5;
+      ctx.setLineDash([12,5]);ctx.lineDashOffset=-this.elapsed*18;
+      ctx.stroke();ctx.restore();
+    }
     this.labelRects.length = 0;
 
-    for (const marker of markers) {
+    for (const marker of [...markers].sort((a,b)=>Number(!!b.active)-Number(!!a.active))) {
       if (!Number.isFinite(marker.x) || !Number.isFinite(marker.z)) continue;
       const active = marker.active === true;
-      const px = clamp((marker.x / this.terrainSize + 0.5) * size, 8, size - 8);
-      const py = clamp((marker.z / this.terrainSize + 0.5) * size, 8, size - 8);
+      const px=this.project(marker.x,this.left),py=this.project(marker.z,this.top);
+      if(px<0||py<0||px>size||py>size)continue;
+      if(!active&&this.zoom<3&&marker.id?.startsWith('npc-'))continue;
       const pulse = active ? Math.sin(this.elapsed * 2.6) * 1.3 : 0;
-      const r = (active ? 8 : 6) + pulse;
+      const r = (active ? 13 : 7) + pulse;
+      if(marker.fastTravel)this.drawDiamond(ctx,px,py,r+6,'#fffce0');
       if (marker.waypoint) {
         this.drawWaypoint(ctx, px, py, r, marker.color ?? (active ? '#ffd166' : 'rgba(232, 238, 222, 0.9)'));
       } else {
         this.drawDiamond(ctx, px, py, r, marker.color ?? (active ? '#ffd166' : 'rgba(232, 238, 222, 0.9)'));
       }
       const label = marker.label || (marker.waypoint ? 'Waypoint' : '');
-      if (label) {
-        ctx.font = active ? '600 14px system-ui, sans-serif' : '12px system-ui, sans-serif';
+      if (label && (this.zoom>=2||active||marker.fastTravel||marker.waypoint||marker.id?.startsWith('site-'))) {
+        ctx.font = active ? '600 25px system-ui, sans-serif' : '21px system-ui, sans-serif';
         ctx.fillStyle = '#ffffff';
         ctx.strokeStyle = 'rgba(8, 20, 12, 0.9)';
         ctx.lineWidth = 3;
-        const rightSide = px > size - 150;
+        const rightSide = px > size - ctx.measureText(label).width - 28;
         ctx.textAlign = rightSide ? 'right' : 'left';
         const markerR = marker.waypoint ? r + 4 : r;
         const lx = rightSide ? px - markerR - 8 : px + markerR + 8;
         // Stagger labels that would collide (e.g. the clustered centre
         // markers) instead of overprinting them.
         const w = ctx.measureText(label).width;
-        const h = 14;
-        let ly = py + 4;
-        for (const offset of [0, 15, -15, 30, -30, 45, -45]) {
+        const h = 24, start=rightSide?lx-w:lx;
+        let ly = NaN;
+        for (const offset of [0, 30, -30, 60, -60]) {
           const candidate = py + 4 + offset;
+          if(candidate<h||candidate>size-6)continue;
           const collides = this.labelRects.some(rect =>
-            lx < rect.x + rect.w + 3 && lx + w > rect.x - 3 &&
+            start < rect.x + rect.w + 3 && start + w > rect.x - 3 &&
             candidate > rect.y && candidate - h < rect.y + rect.h + 3);
           if (!collides) { ly = candidate; break; }
         }
-        this.labelRects.push({ x: rightSide ? lx - w : lx, y: ly - h, w, h: h + 3 });
+        if(!Number.isFinite(ly))continue;
+        this.labelRects.push({ x:start, y: ly - h, w, h: h + 3 });
         ctx.strokeText(label, lx, ly);
         ctx.fillText(label, lx, ly);
       }
@@ -499,8 +588,7 @@ export class Minimap {
 
     const pos = player?.position;
     if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.z)) {
-      const px = clamp((pos.x / this.terrainSize + 0.5) * size, 12, size - 12);
-      const py = clamp((pos.z / this.terrainSize + 0.5) * size, 12, size - 12);
+      const px=this.project(pos.x,this.left),py=this.project(pos.z,this.top);
       this.drawPlayerArrow(ctx, px, py, facingAngle(player), 16, 10);
       this.coords.textContent = formatCoords(pos.x, pos.z);
     } else {

@@ -3,6 +3,7 @@ import '../ui/touch.css';
 interface TouchIntents {
   move(x: number, y: number): void;
   look(x: number, y: number): void;
+  zoom(delta:number):void;
   action(code: string, down: boolean): void;
 }
 
@@ -114,18 +115,39 @@ export function createTouchControls(canvas: HTMLElement, intents: TouchIntents):
     const knobRadius = stick.offsetWidth / 2;
     knob.style.transform = `translate(${x * clamped * knobRadius}px, ${y * clamped * knobRadius}px)`;
   };
-  track(stick, moveStick, moveStick, () => {
+  const zone=document.createElement('div');
+  zone.className='stick-zone';
+  root.prepend(zone);
+  zone.append(stick);
+  track(zone, e=>{
+    const r=stick.getBoundingClientRect();
+    stick.style.translate=`${e.clientX-r.left-r.width/2}px ${e.clientY-r.top-r.height/2}px`;
+    intents.move(0,0);
+  }, moveStick, () => {
     intents.move(0, 0);
+    stick.style.translate='';
     knob.style.transform = '';
-  }, true);
-  let lastX = 0;
-  let lastY = 0;
+  });
   canvas.classList.add('touch-look');
-  track(canvas, (e) => { lastX = e.clientX; lastY = e.clientY; }, (e) => {
-    intents.look(e.clientX - lastX, e.clientY - lastY);
-    lastX = e.clientX;
-    lastY = e.clientY;
-  }, () => {});
+  const fingers=new Map<number,PointerEvent>();
+  canvas.addEventListener('pointerdown',e=>{
+    if(fingers.size>=2||e.button!==0)return;
+    fingers.set(e.pointerId,e);
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove',e=>{
+    const prev=fingers.get(e.pointerId);
+    if(!prev)return;
+    fingers.set(e.pointerId,e);
+    if(fingers.size===1)intents.look(e.clientX-prev.clientX,e.clientY-prev.clientY);
+    else for(const p of fingers.values())if(p!==e){
+      const span=(q:PointerEvent)=>Math.hypot(p.clientX-q.clientX,p.clientY-q.clientY);
+      intents.zoom((span(prev)-span(e))*.025);
+    }
+  });
+  for(const event of ['pointerup','pointercancel','lostpointercapture'])
+    canvas.addEventListener(event,e=>fingers.delete((e as PointerEvent).pointerId));
+  resets.push(()=>fingers.clear());
 
   for (const action of ACTIONS) {
     const button = document.createElement('button');
