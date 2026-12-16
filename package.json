@@ -1,11 +1,11 @@
 {
   "name": "verdant-vale",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-asset-budget.mjs && tsc && vite build",
+    "build": "tsc && vite build && node scripts/check-asset-budget.mjs",
     "preview": "vite preview",
     "test": "node --test tests/*.test.ts",
     "cap:add": "cap add android",
