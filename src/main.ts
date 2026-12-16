@@ -39,6 +39,10 @@ import { SaveStore, travel, WORLDS } from './core/save.ts';
 import { WindGate } from './world/wind-gate.ts';
 import { Biome } from './world/biomes.ts';
 import { planSites } from './world/sites.ts';
+import { Residents } from './world/residents.ts';
+import { Wildlife } from './world/wildlife.ts';
+import { Companions } from './gameplay/companions.ts';
+import { bindThread } from './tasks/thread.ts';
 
 const FIXED_DT = 1 / 60;
 const MAX_STEPS = 5;
@@ -492,6 +496,9 @@ async function boot(): Promise<void> {
   await paint();
   const { district } = await import('./world/district.ts');
   const town = district(scene,world,terrain,sites,biomeIndex,progress);
+  const residents=new Residents(scene,terrain,sites,biomeIndex,exploration.landmarkPositions[0]);
+  const wildlife=new Wildlife(scene,world,terrain,sites,biomeIndex,exploration.loot.map(o=>o.position));
+  const rides=new Companions(scene,player,terrain,progress);
   const creak = () => sound.creak();
   let transferring = false;
   const changeWorld = (n:number) => {
@@ -562,6 +569,7 @@ async function boot(): Promise<void> {
   };
   minimap.onFastTravel = marker => {
     if (!marker.fastTravel || !marker.id) return;
+    rides.summon('');
     mountedAnimal = null;
     exploration.cancelBoating();
     if (marker.id.startsWith('site-')) {
@@ -725,6 +733,7 @@ async function boot(): Promise<void> {
   // Android back button: close the topmost layer instead of exiting the app.
   // (No-op listener registration on plain web; guarded in case of failure.)
   void App.addListener('backButton', ({ canGoBack }) => {
+    if(story.dialog.open){story.dialog.close();return}
     if (preferences.paused) { preferences.dialog.close(); return; }
     if (photo.enabled) { photo.setEnabled(false); return; }
     if (minimap.fullMapOpen) { minimap.setOpen(false); return; }
@@ -740,6 +749,14 @@ async function boot(): Promise<void> {
   }).catch(() => { /* browser/WebView without the native bridge */ });
 
   let gameState: 'home' | 'playing' = 'home';
+  const story=bindThread({journey,player,residents,wildlife,rides,sites,terrain,scene,exploration,input,gate,islands:biome.islands,
+    award:(xp,money)=>{applyTalents();award(xp,money)},chime:()=>sound.play('bell'),shop:buyVendor,
+    sky:time=>{
+      skyCycle.setLocked(time!==null||prefs.lockTime);
+      if(time!==null||prefs.lockTime)skyCycle.setTimeOfDay(time??prefs.timeOfDay);
+    },
+    canOpen:()=>gameState==='playing'&&!preferences.paused&&!photo.enabled&&!minimap.fullMapOpen&&!exploration.boating&&!mountedAnimal,
+  });
   document.body.classList.add('at-home');
   let lastSavedPos = progress.position ? { ...progress.position } : null;
   const persistPosition = () => {
@@ -774,6 +791,16 @@ async function boot(): Promise<void> {
     skyCycle.setLocked(prefs.lockTime);
     if (prefs.lockTime) skyCycle.setTimeOfDay(prefs.timeOfDay);
     camRig.lookOffset.set(0, 0, 0);
+    camRig.distance=prefs.cameraDistance;
+    story.sync();
+    if(!progress.position){
+      const first=story.targets[story.active];
+      if(first) {
+        camRig.yaw=Math.atan2(player.position.x-first.x,player.position.z-first.z);
+        player.faceToward(first.x,first.z);
+      }
+    }
+    journey.showMessage(story.active?'Follow the gold diamond · Interact to talk':'The Wind Map is open to you.');
     camRig.snap(player.position, world, player.collider);
     input.reset();
   };
@@ -842,6 +869,7 @@ async function boot(): Promise<void> {
   };
   const showHome = () => {
     if (gameState === 'home') return;
+    rides.summon('');
     persistPosition();
     mountedAnimal = null;
     exploration.cancelBoating();
@@ -868,13 +896,14 @@ async function boot(): Promise<void> {
   let guiVisible = false;
   window.addEventListener('keydown', (e) => {
     const target = e.target;
-    if (preferences.paused || (target instanceof HTMLElement &&
+    if (story.dialog.open || minimap.fullMapOpen || preferences.paused || (target instanceof HTMLElement &&
       (target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(target.tagName)))) return;
     if (e.code === 'KeyH') {
       guiVisible = !guiVisible;
       hud.hidden = !guiVisible;
     }
     if (e.code === 'KeyR' && gameState === 'playing') {
+      rides.summon('');
       mountedAnimal = null;
       exploration.cancelBoating();
       realms.setCurrent('valley');
@@ -899,7 +928,7 @@ async function boot(): Promise<void> {
   // Dev-only handle for poking the scene from the console / automation.
   if (import.meta.env.DEV) {
     (window as unknown as Record<string, unknown>).__vv = {
-      scene, gate, biome, assets, sites, town,
+      scene, gate, biome, assets, sites, town, residents, wildlife, rides, story,
       player,
       terrain,
       vegetation,
@@ -1015,7 +1044,7 @@ async function boot(): Promise<void> {
       weatherSnapshot.precipitation,
       currentRealm.id,
     );
-    if (preferences.paused) {
+    if (preferences.paused || story.dialog.open) {
       accumulator = 0;
       frameLimiter.reset();
       return;
@@ -1102,18 +1131,15 @@ async function boot(): Promise<void> {
     if (gameState === 'playing' && input.consumePhoto() && !minimap.fullMapOpen) photo.toggle();
     const interact = input.consumeInteract();
     let interactUsed = false;
-    if (interact && gameState === 'playing' && player.position.distanceTo(gate.position)<6) {
+    if(interact && gameState==='playing' && !exploration.boating && story.interact()){
+      interactUsed=true;
+    } else if (interact && gameState === 'playing' && player.position.distanceTo(gate.position)<6) {
       interactUsed=true;
       if (progress.thread.knots > biomeIndex) {
         if (biomeIndex<4) changeWorld(biomeIndex+1);
         else minimap.setOpen(true);
       } else {
-        if (progress.shrines.length>=2) progress.thread.flags.push(`ready-${biomeIndex}`);
-        if (gate.activate(progress)) {
-          award(250,100);
-          sound.play('bell');
-          journey.showMessage(`${WORLDS[biomeIndex+1] ?? 'The Thread of Winds'} restored · open the Wind Map`);
-        } else journey.showMessage('Relight two shrines before returning to the gate.');
+        journey.showMessage('Follow the gold diamond to finish this chapter first.');
       }
     } else if (interact && gameState === 'playing' && sideQuests?.raceRunning) {
       // Race cancel works anywhere on course: Interact abandons the run.
@@ -1143,7 +1169,7 @@ async function boot(): Promise<void> {
       const forgePos = exploration.getForgePosition();
       const nearForge = (px2 - forgePos.x) ** 2 + (pz2 - forgePos.z) ** 2 <= 30.25;
       const nearInteractable = nearPortal || nearShrine || nearNote || nearLandmark || nearBoat || nearVendor || nearForge;
-      const target = nearInteractable ? null : nearestAnimal();
+      const target = nearInteractable || rides.riding ? null : nearestAnimal();
       if (target) {
         mountedAnimal = target;
         interactUsed = true;
@@ -1153,6 +1179,7 @@ async function boot(): Promise<void> {
     const explorationResult = exploration.update(t, renderDt, player, gameState === 'playing' ? input.moveAxis() : { x: 0, y: 0 }, gameState === 'playing' && interact && !interactUsed, gameState === 'playing');
     interactUsed ||= explorationResult.consumed;
     if (explorationResult.seat && gameState === 'playing') {
+      rides.summon('');
       player.teleport(explorationResult.seat.x, explorationResult.seat.y, explorationResult.seat.z);
     }
     if (mountedAnimal && player.verticalSpeed > 4) mountedAnimal = null;
@@ -1160,6 +1187,7 @@ async function boot(): Promise<void> {
     syncProps();
     const alpha = accumulator / FIXED_DT;
     player.syncVisuals(alpha);
+    rides.update(renderDt,t);
     if (mountedAnimal) traveller.group.position.y += 1.0;
     if (player.isGrounded) secondWindUsed = false;
     else if (!secondWindUsed && progress.gear.secondWind && player.capeEnergy <= 0.01 &&
@@ -1197,10 +1225,15 @@ async function boot(): Promise<void> {
         journey.objective += ` · Best race ${progress.raceBest.toFixed(1)}s`;
       }
     }
+    if(gameState==='playing'){
+      wildlife.update(t,renderDt,player);
+      residents.update(t,renderDt,player.position,camera);
+      story.update(t);
+    }
     journeyHud.update(journey, player.capeEnergy, camRig.yaw);
     const activeLandmark = Math.min(journey.completed, journey.landmarks.length - 1);
     for (let i = 0; i < mapMarkers.length; i++) {
-      mapMarkers[i].active = i === activeLandmark;
+      mapMarkers[i].active = !story.active && i === activeLandmark;
       const id = mapMarkers[i].id;
       if (id?.startsWith('shrine-')) mapMarkers[i].fastTravel=progress.shrines.includes(id);
     }
@@ -1215,8 +1248,9 @@ async function boot(): Promise<void> {
     spiritMarker.active = journey.completed === 1;
     waypointMarker.x = progress.waypoint?.x ?? NaN;
     waypointMarker.z = progress.waypoint?.z ?? NaN;
-    minimap.update(renderDt, player, mapMarkers, prefs.mapVisible);
-    traveller.update(renderDt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting, exploration.boating || mountedAnimal !== null, player.tuning.windX, player.tuning.windZ);
+    minimap.update(renderDt, player, mapMarkers.concat(story.markers), prefs.mapVisible);
+    traveller.update(renderDt, player.horizontalSpeed, player.isGrounded, player.verticalSpeed, player.flightMode, input.resting, exploration.boating || mountedAnimal !== null || !!rides.riding, player.tuning.windX, player.tuning.windZ);
+    if(gameState==='playing'&&!photo.enabled)camRig.distance=THREE.MathUtils.damp(camRig.distance,rides.riding?Math.max(11,prefs.cameraDistance):prefs.cameraDistance,4,renderDt);
     if (gameState === 'home') camRig.yaw += renderDt * 0.055;
     camRig.update(renderDt, input, player.position, world, player.collider);
     // Landing impact: a short camera dip proportional to fall speed.

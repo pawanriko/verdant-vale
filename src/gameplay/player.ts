@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { Input } from '../core/input.ts';
+import type { MountMotion } from './companions.ts';
 import { clamp } from '../core/noise.ts';
 import defaults from './player-tuning.json' with { type: 'json' };
 
@@ -69,6 +70,8 @@ export class Player {
 
   /** External movement modifier: water slows the character, mud could later. */
   speedMultiplier = 1;
+  /** Thread phase 3: independent of boating and environmental speed modifiers. */
+  mount: MountMotion | null = null;
 
   /** Interpolation snapshots for smooth rendering between physics steps. */
   prevPosition = new THREE.Vector3();
@@ -133,17 +136,18 @@ export class Player {
       .addScaledVector(right, axis.x);
 
     const hasInput = wish.lengthSq() > this.tuning.movementThreshold;
-    const powered = !this.grounded && input.jumpHeldDown && this.energy > 0;
+    const mount = this.mount;
+    const powered = !mount && !this.grounded && input.jumpHeldDown && this.energy > 0;
 
-    const speed = (powered ? this.tuning.glideSpeed :
+    const speed = mount ? mount.speed * (input.running ? mount.sprint : 1) : (powered ? this.tuning.glideSpeed :
       input.running ? this.tuning.runSpeed : this.tuning.walkSpeed) * this.speedMultiplier;
-    const accel = this.grounded ? this.tuning.groundAccel : this.tuning.airAccel;
+    const accel = mount?.response ?? (this.grounded ? this.tuning.groundAccel : this.tuning.airAccel);
 
     // Exponential approach keeps acceleration framerate independent.
     const blend = 1 - Math.exp(-accel * dt);
     const targetX = wish.x * speed;
     const targetZ = wish.z * speed;
-    const drag = this.grounded ? accel * this.tuning.groundDragMultiplier : this.tuning.airDrag;
+    const drag = this.grounded || mount ? accel * this.tuning.groundDragMultiplier : this.tuning.airDrag;
     this.velocity.x += (targetX - this.velocity.x) * (hasInput ? blend : 1 - Math.exp(-drag * dt));
     this.velocity.z += (targetZ - this.velocity.z) * (hasInput ? blend : 1 - Math.exp(-drag * dt));
     if (!this.grounded) {
@@ -169,7 +173,8 @@ export class Player {
     this.dashCooldown -= dt;
     if (this.grounded) this.dashAirUsed = 0;
     const dashPressed = typeof input.consumeDash === 'function' ? input.consumeDash() : false;
-    if (dashPressed && !this.seated && !input.resting && this.dashCooldown <= 0 &&
+    if (mount) this.dashTime = 0;
+    else if (dashPressed && !this.seated && !input.resting && this.dashCooldown <= 0 &&
       (this.grounded || this.dashAirUsed < this.airDashCharges)) {
       const wishLen = Math.hypot(wish.x, wish.z) || 1;
       const dirX = hasInput ? wish.x / wishLen : -Math.sin(this.facing);
@@ -189,9 +194,10 @@ export class Player {
       this.velocity.z = this.dashDirZ * 11;
     }
     const horizontal = Math.hypot(this.velocity.x, this.velocity.z);
-    if (horizontal > this.tuning.maxHorizontalSpeed) {
-      this.velocity.x *= this.tuning.maxHorizontalSpeed / horizontal;
-      this.velocity.z *= this.tuning.maxHorizontalSpeed / horizontal;
+    const limit = mount ? mount.speed * mount.sprint : this.tuning.maxHorizontalSpeed;
+    if (horizontal > limit) {
+      this.velocity.x *= limit / horizontal;
+      this.velocity.z *= limit / horizontal;
     }
 
     // Gravity + coyote time.
@@ -200,19 +206,26 @@ export class Player {
       this.grounded || this.timeSinceGrounded <= this.tuning.coyoteTime;
 
     let launched = false;
-    if (canJump && input.consumeJump()) {
+    if (mount?.climb) {
+      const rising = input.consumeJump() || input.jumpHeldDown;
+      const target = rising ? mount.climb : -mount.sink;
+      this.velocity.y = THREE.MathUtils.damp(this.velocity.y, target, mount.response, dt);
+      this.velocity.y = Math.max(-mount.sink, this.velocity.y);
+      this.grounded = false;
+      launched = true;
+    } else if (canJump && input.consumeJump()) {
       this.velocity.y = this.tuning.jumpVelocity;
       this.grounded = false;
       this.timeSinceGrounded = Infinity;
       launched = true;
-    } else if (!canJump && this.energy >= this.tuning.flapCost && input.consumeJump()) {
+    } else if (!mount && !canJump && this.energy >= this.tuning.flapCost && input.consumeJump()) {
       this.velocity.y = Math.max(0, this.velocity.y) + this.tuning.flapVelocity;
       this.energy = Math.max(0, this.energy - this.tuning.flapCost);
       launched = true;
     }
-    const gliding = !this.grounded && input.jumpHeldDown && this.energy > 0;
+    const gliding = !mount && !this.grounded && input.jumpHeldDown && this.energy > 0;
     if (!launched) this.velocity.y -= (gliding ? this.tuning.glideGravity : this.tuning.gravity) * dt;
-    if (!this.grounded) {
+    if (!this.grounded && !mount?.climb) {
       // Thermals (set by main from slope/altitude) and wading buoyancy (set
       // while the body is in the river) both add gentle upward acceleration.
       const lift = clamp(this.tuning.thermalLift || 0, 0, 8) + clamp(this.tuning.waterLift || 0, 0, 16);
@@ -259,6 +272,8 @@ export class Player {
     if (this.grounded) {
       this.setMode('ground');
       this.rechargeCape((input.resting && !hasInput ? this.tuning.restRecharge : this.tuning.groundRecharge) * dt);
+    } else if (mount?.climb) {
+      this.setMode(this.velocity.y > 0 ? 'fly' : 'glide');
     } else if (this.mode === 'fly' && this.velocity.y <= 0) {
       this.setMode(this.energy > 0 && input.jumpHeldDown ? 'glide' : 'fall');
     }

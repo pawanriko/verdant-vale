@@ -31,7 +31,71 @@ fs.mkdirSync(root,{recursive:true});
    });
    console.log(id,info,errors);
    assert.equal(info[0],i);assert.ok(info[1]&&info[2]>1);
+   console.log(await page.evaluate(()=>[window.__vv.wildlife.counts,window.__vv.residents.people.length]));
    await shoot(id);
+   if(id.includes('story')){
+     const move=async key=>page.evaluate(key=>{
+       const v=window.__vv, p=v.story.targets[key];
+       v.player.teleport(p.x,p.y+1,p.z+2);
+       v.camRig.yaw=0;v.camRig.snap(v.player.position,v.world,v.player.collider);
+     },key);
+     if(i===0){
+       await move('moru');
+       await page.keyboard.press('e');
+       await page.waitForSelector('#wind-book[open]');
+       await shoot('moru');
+       await page.click('#wind-book button:first-child');
+       await page.click('#journal');
+       await shoot('journal');
+       await page.click('#wind-book button:first-child');
+     }
+     const snaps=await page.evaluate(i=>{
+       const v=window.__vv,{player,story,rides,wildlife,journey,camRig,world}=v;
+       const pics={};
+       function frame(key,yaw,dist,pitch){
+         const cam=camRig.camera;
+         camRig.yaw=yaw;camRig.distance=dist;camRig.pitch=pitch;
+         camRig.snap(player.position,world,player.collider);
+         player.syncVisuals(1);
+         rides.update(.5,5);
+         v.residents.update(4,.1,player.position,cam);
+         wildlife.update(4,.1,player);
+         v.terrain.update(player.position);
+         v.vegetation.update(player.position,4,1);
+         v.skyCycle.update(.1,v.weather.getSnapshot(),v.biome.ambience,player.position);
+         v.post.render(v.scene,cam);
+         pics[key]=v.renderer.domElement.toDataURL().split(',')[1];
+       }
+       const start=v.terrain.findSpawn();
+       if(i===0){
+         wildlife.guide('deer',start,v.sites.capital);
+         player.teleport(start.x,start.y+1,start.z+6);
+         frame('animals',0,7,.21);
+       }
+       if(i===1){
+         journey.save.progress.thread.flags.push('mount-nila');
+         rides.summon('nila');
+         player.teleport(start.x,start.y+24,start.z);
+         const a=player.position.clone().add({x:0,y:0,z:-10});
+         wildlife.guide('flock',a,a.clone().add({x:0,y:0,z:-55}));
+         frame('nila',.53,14,.37);
+         frame('flock',0,11,.05);
+       }
+       if(i===4){
+         const thread=journey.save.progress.thread;
+         thread.flags.push('ready-4',...Array.from({length:4},(_,n)=>'step-4-'+n));
+         story.sync();
+         const p=v.gate.position;
+         player.teleport(p.x,p.y+1,p.z);
+         story.interact();
+         if(thread.knots!==5)throw Error(story.active);
+         story.dialog.close();
+         frame('festival',0,14,.38);
+       }
+       return pics;
+     },i);
+     for(const [name,bytes] of Object.entries(snaps))fs.writeFileSync(root+name+'.png',Buffer.from(bytes,'base64'));
+   }
    if(id.includes('city')){
      const views=[
        ['capital',32,28,65,0,9,-12],

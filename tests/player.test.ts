@@ -3,6 +3,9 @@ import test from 'node:test';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Player } from '../src/gameplay/player.ts';
+import { Companions, MOUNTS } from '../src/gameplay/companions.ts';
+import { decodeProgress } from '../src/core/save.ts';
+import type { Terrain } from '../src/world/terrain.ts';
 import type { Input } from '../src/core/input.ts';
 
 await RAPIER.init();
@@ -24,6 +27,33 @@ function fixture(y = 1) {
   };
   return { world, player, intent, step };
 }
+
+test('all mount rigs summon only after unlock, flying mounts climb and dismount restores cape flight',()=>{
+  const {world,player,intent,step}=fixture(25);
+  try{
+    const p=decodeProgress(null);
+    const group=new THREE.Scene();
+    const rides=new Companions(group,player,{heightAt:()=>0} as Terrain,p);
+    rides.summon('nila');
+    assert.equal(rides.riding,'');
+    for(const [id,m] of Object.entries(MOUNTS)){
+      p.thread.flags.push('mount-'+id);
+      player.teleport(0,25,0);
+      rides.summon(id);
+      assert.equal(rides.riding,id);
+      intent.jumpHeldDown=true;
+      intent.axis.y=1;
+      step(60);
+      assert.equal(player.position.y>25,m.climb>0);
+      assert.ok(player.horizontalSpeed>0);
+      player.syncVisuals(1);rides.update(.2,2);
+      group.updateMatrixWorld();
+      group.traverse(o=>assert.ok(o.matrixWorld.elements.every(Number.isFinite)));
+      rides.summon('');
+      assert.equal(player.mount,null);
+    }
+  }finally{world.free()}
+});
 
 test('ground jump, held glide, fresh flap and exhaustion remain bounded', () => {
   const { world, player, intent, step } = fixture();
