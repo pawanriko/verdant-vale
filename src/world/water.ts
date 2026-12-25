@@ -176,6 +176,12 @@ export class River {
             1.0,
             cos(vWorld.z * 0.17 + vWorld.x * 0.42 - uTime * 1.1) * 0.12 + (flowA * 0.7 + flowC * 0.35) * 0.045
           ));
+          // Fade ripple detail with distance: full-strength normals far away
+          // alias into sparkling noise (worst at grazing angles down-river);
+          // near water keeps the full chop and glint.
+          float camDist = length(cameraPosition - vWorld);
+          normal.xz *= mix(0.3, 1.0, exp(-camDist * 0.006));
+          normal = normalize(normal);
 
           float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.2);
 
@@ -222,6 +228,16 @@ export class River {
           float foamNoise = 0.5 + 0.5 * sin(vUv.y * 9.0 - uTime * 4.2 + sin(dx * 2.4 + uTime * 1.3) * 2.4);
           float foam = foamBand * smoothstep(0.45, 0.9, foamNoise);
           color += vec3(0.92, 0.97, 0.98) * foam * 0.28 * uLight * (0.25 + 0.75 * uDayness);
+
+          // Procedural caustics in the shallows: two interfering sine
+          // lattices fake the dancing light web on the riverbed. Gated to
+          // shallow, sunlit water and faded with distance so it never
+          // aliases into noise down-river.
+          float causticA = sin(vWorld.x * 2.3 + uTime * 1.4 + sin(vWorld.z * 1.9 - uTime) * 1.6);
+          float causticB = sin(vWorld.z * 2.7 - uTime * 1.2 + sin(vWorld.x * 1.6 + uTime * 0.8) * 1.6);
+          float caustic = pow(abs(causticA * causticB), 3.0);
+          color += vec3(0.55, 0.82, 0.88) * caustic
+            * (1.0 - depthMix) * uDayness * exp(-camDist * 0.01) * 0.22 * uLight;
 
           float dist = length(cameraPosition - vWorld);
           color = mix(color, uFogColor, smoothstep(uFogNear, uFogFar, dist));

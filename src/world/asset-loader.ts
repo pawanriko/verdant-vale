@@ -45,6 +45,7 @@ export class AssetLoader {
   private readonly ktx2: KTX2Loader;
   private readonly audio = new THREE.AudioLoader();
   private readonly cache = new Map<string, unknown>();
+  private readonly maxAnisotropy: number;
   private loadedBytes = 0;
   private loadedCount = 0;
 
@@ -60,6 +61,8 @@ export class AssetLoader {
     this.ktx2 = new KTX2Loader();
     this.ktx2.setTranscoderPath('/assets/basis/');
     if (renderer) this.ktx2.detectSupport(renderer);
+    // Cap at 8 here; main.ts retunes the terrain detail set per quality tier.
+    this.maxAnisotropy = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 1;
   }
 
   getTexture(id: string): THREE.Texture | null { return (this.cache.get(id) as THREE.Texture) ?? null; }
@@ -110,6 +113,7 @@ export class AssetLoader {
       case 'texture': {
         const t = await this.texture.loadAsync(def.url);
         t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = this.maxAnisotropy;
         return t;
       }
       case 'ktx2': return await this.ktx2.loadAsync(def.url);

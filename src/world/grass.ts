@@ -42,6 +42,7 @@ export class GrassField {
     uFocus: { value: THREE.Vector2 };
     uWindStrength: { value: number };
     uLightColor: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
   };
 
   constructor(terrain: Terrain, options: GrassOptions = {}) {
@@ -86,6 +87,7 @@ export class GrassField {
       uFocus: { value: new THREE.Vector2() },
       uWindStrength: { value: 1 },
       uLightColor: { value: new THREE.Color(1, 1, 1) },
+      uSunDir: { value: new THREE.Vector3(0.45, 0.78, 0.44).normalize() },
     };
 
     const material = new THREE.ShaderMaterial({
@@ -137,6 +139,7 @@ export class GrassField {
         uniform vec3 uFogColor;
         uniform float uFogNear;
         uniform float uFogFar;
+        uniform vec3 uSunDir;
         varying vec3 vColor;
         varying vec2 vUv;
         varying vec3 vWorld;
@@ -149,6 +152,11 @@ export class GrassField {
           if (texel.a < 0.45) discard;
 
           vec3 color = texel.rgb * vColor;
+          // Backlit translucency: blades glow when the sun is behind the
+          // meadow (same fake-SSS cue as the tree canopies).
+          vec3 viewDir = normalize(cameraPosition - vWorld);
+          float backLight = pow(clamp(dot(viewDir, -uSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+          color += texel.rgb * vColor * backLight * 0.55;
           float depth = length(cameraPosition - vWorld);
           color = mix(color, uFogColor, smoothstep(uFogNear, uFogFar, depth));
 
@@ -194,11 +202,12 @@ export class GrassField {
   }
 
   /** Day/night + weather tinting: multiply blade colour by the live light. */
-  setLighting(color: THREE.Color, intensity: number): void {
+  setLighting(color: THREE.Color, intensity: number, sunDir?: THREE.Vector3): void {
     const clamped = Math.min(2, Math.max(0, intensity));
     this.uniforms.uLightColor.value.setRGB(
       color.r * clamped, color.g * clamped, color.b * clamped,
     );
+    if (sunDir) this.uniforms.uSunDir.value.copy(sunDir).normalize();
   }
 
   private slotOf(gx: number, gz: number): number {

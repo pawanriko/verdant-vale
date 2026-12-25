@@ -68,6 +68,22 @@ export class Vegetation {
   private lastChunkKey = '';
   /** Shared wind uniforms for the foliage sway shader (time in seconds). */
   private readonly swayUniforms = { uTime: { value: 0 }, uWind: { value: 1 } };
+  /**
+   * Leaf-translucency uniforms (fake SSS): sun direction + tint, updated
+   * once per frame from main. Shared by reference into every foliage
+   * material program, so the whole forest costs two uniform uploads.
+   */
+  private readonly leafUniforms = {
+    uLeafSunDir: { value: new THREE.Vector3(0.45, 0.78, 0.44).normalize() },
+    uLeafSunTint: { value: new THREE.Color(1, 0.92, 0.78) },
+  };
+
+  /** Feed the live sun into the leaf-translucency shader. */
+  setSunLight(direction: THREE.Vector3, color: THREE.Color, intensity: number): void {
+    this.leafUniforms.uLeafSunDir.value.copy(direction).normalize();
+    const strength = Math.min(1.4, Math.max(0, intensity)) * 0.42;
+    this.leafUniforms.uLeafSunTint.value.copy(color).multiplyScalar(strength);
+  }
 
   constructor(terrain: Terrain, world: RAPIER.World, options: VegetationOptions = {}) {
     const density = options.density ?? 1;
@@ -204,7 +220,11 @@ export class Vegetation {
     foliageMaterial.onBeforeCompile = shader => {
       shader.uniforms.uTime = this.swayUniforms.uTime;
       shader.uniforms.uWind = this.swayUniforms.uWind;
-      shader.vertexShader = 'uniform float uTime;\nuniform float uWind;\n' + shader.vertexShader.replace(
+      shader.uniforms.uLeafSunDir = this.leafUniforms.uLeafSunDir;
+      shader.uniforms.uLeafSunTint = this.leafUniforms.uLeafSunTint;
+      shader.vertexShader = ('uniform float uTime;\nuniform float uWind;\n'
+        + 'varying vec3 vLeafWorldPos;\nvarying vec3 vLeafWorldNormal;\n')
+        + shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         {
@@ -214,12 +234,42 @@ export class Vegetation {
           float swaySin = sin(uTime * 1.7 + swayPhase) + 0.5 * sin(uTime * 3.1 + swayPhase * 1.7);
           transformed.x += swaySin * 0.05 * swayAmt * uWind;
           transformed.z += cos(uTime * 1.35 + swayPhase * 1.3) * 0.04 * swayAmt * uWind;
+          // World pos/normal for the translucency term. Instance scale is
+          // uniform, so mat3(instanceMatrix) needs no inverse-transpose.
+          vLeafWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+          vLeafWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
         }`,
       );
+      // Leaf translucency (fake subsurface scattering) + fresnel rim:
+      // sunlight glows through canopies when looking toward the sun, the
+      // single biggest "alive forest" cue in the reference reels. Gated by
+      // greenness so trunks (r > g) do not glow; cost is a few ALU ops on
+      // foliage pixels only, no extra pass or texture.
+      shader.fragmentShader = ('uniform vec3 uLeafSunDir;\nuniform vec3 uLeafSunTint;\n'
+        + 'varying vec3 vLeafWorldPos;\nvarying vec3 vLeafWorldNormal;\n')
+        + shader.fragmentShader.replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          {
+            vec3 leafView = normalize(cameraPosition - vLeafWorldPos);
+            vec3 leafNormal = normalize(vLeafWorldNormal);
+            float leafMask = smoothstep(0.01, 0.10, diffuseColor.g - diffuseColor.r);
+            float backLight = pow(clamp(dot(leafView, -uLeafSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+            float wrap = clamp((dot(leafNormal, uLeafSunDir) + 0.6) / 1.6, 0.0, 1.0);
+            totalEmissiveRadiance += diffuseColor.rgb * uLeafSunTint
+              * (backLight * wrap * leafMask);
+            float rim = pow(1.0 - clamp(dot(leafNormal, leafView), 0.0, 1.0), 3.0);
+            totalEmissiveRadiance += uLeafSunTint * rim * 0.10 * leafMask;
+          }`,
+        );
     };
+    // Distinct cache key: the injected code is not part of three's default
+    // program cache key for onBeforeCompile materials.
+    foliageMaterial.customProgramCacheKey = () => 'verdant-foliage-v2';
     const shrubMaterial = biome === 2 ? foliageMaterial.clone() : foliageMaterial;
     if (biome === 2) {
       shrubMaterial.onBeforeCompile = foliageMaterial.onBeforeCompile;
+      shrubMaterial.customProgramCacheKey = foliageMaterial.customProgramCacheKey;
       shrubMaterial.emissive.set('#1d92ae');
     }
     const rockMaterial = new THREE.MeshStandardMaterial({

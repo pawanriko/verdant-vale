@@ -190,6 +190,10 @@ export class SkyCycle {
           float sunHalo = pow(max(sunDot, 0.0), 90.0) * 0.35
             + pow(max(sunDot, 0.0), 6.0) * 0.12;
           color += uSunColor * (sunDisc * 1.15 + sunHalo * 0.8) * uSunDisc;
+          // Warm forward-scatter band hugging the horizon toward the sun:
+          // this is what sells golden hour before the disc itself is visible.
+          color += uSunColor * pow(max(sunDot, 0.0), 3.0)
+            * (1.0 - smoothstep(0.0, 0.35, dir.y)) * 0.10 * uSunDisc;
 
           // Moon: slightly larger pale disc with a soft rim.
           float moonDot = dot(dir, uMoonDir);
@@ -197,7 +201,11 @@ export class SkyCycle {
           float moonHalo = pow(max(moonDot, 0.0), 220.0) * 0.18;
           color += uMoonColor * (moonDisc * 0.9 + moonHalo) * uMoonDisc;
 
-          gl_FragColor = vec4(color, 1.0);
+          // ±0.5/255 hash dither: sky gradients band visibly on 8-bit
+          // mobile panels (especially at dusk); this breaks the steps up
+          // for one hash per pixel on a single fullscreen-ish dome.
+          float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+          gl_FragColor = vec4(color + dither, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }

@@ -464,9 +464,20 @@ export class Terrain {
 
         // Subtle per-vertex variation so vertex colours do not look flat.
         const jitter = 1 + (this.noise.noise(ix * 0.35, iz * 0.35) * 0.055);
-        colors[v * 3] = out.r * jitter;
-        colors[v * 3 + 1] = out.g * jitter;
-        colors[v * 3 + 2] = out.b * jitter;
+        // Baked ambient occlusion from heightfield concavity: hollows,
+        // channel banks and the feet of slopes darken; convex ridges lift
+        // slightly. Zero runtime cost (vertex colours), and it grounds the
+        // terrain in a way the single directional shadow map cannot.
+        const hL = this.heights[iz * n + Math.max(ix - 1, 0)];
+        const hR = this.heights[iz * n + Math.min(ix + 1, n - 1)];
+        const hU = this.heights[Math.max(iz - 1, 0) * n + ix];
+        const hD = this.heights[Math.min(iz + 1, n - 1) * n + ix];
+        const concavity = (hL + hR + hU + hD) * 0.25 - h;
+        const ao = 1 - clamp(concavity * 0.055, -0.07, 0.30);
+        const shade = jitter * ao;
+        colors[v * 3] = out.r * shade;
+        colors[v * 3 + 1] = out.g * shade;
+        colors[v * 3 + 2] = out.b * shade;
       }
     }
 

@@ -21,6 +21,7 @@ import { Soundscape } from './audio/soundscape.ts';
 import { Settings } from './ui/settings.ts';
 import { Minimap, type MapMarker } from './ui/minimap.ts';
 import { PreferenceStore, type AndroidPreferences } from './core/preferences.ts';
+import { anisotropyFor, graphicsTier, pixelRatioFor, shadowMapSizeFor } from './core/graphics-quality.ts';
 import { SkyCycle } from './world/sky-cycle.ts';
 import { WeatherSystem } from './world/weather.ts';
 import { RealmPortals, type RealmDefinition, type RealmId } from './world/realms.ts';
@@ -111,12 +112,18 @@ async function boot(): Promise<void> {
     antialias: true,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  const bootTier = graphicsTier(prefs.quality);
+  renderer.setPixelRatio(pixelRatioFor(prefs.quality, window.devicePixelRatio, prefs.renderScale, 1));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Soft shadows only where the tier can afford the wider PCF kernel;
+  // Economy/Balanced keep plain PCF (and Economy disables casting below).
+  renderer.shadowMap.type = bootTier.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
+  // Explicit even though it is the current three.js default: the custom
+  // sky/water/grass shaders include colorspace_fragment and assume sRGB out.
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(new THREE.Color('#eedcc6'), 190, 820);
@@ -134,11 +141,14 @@ async function boot(): Promise<void> {
   scene.add(hemi);
 
   const sun = new THREE.DirectionalLight('#ffd5a0', 2.0);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.castShadow = prefs.shadows && prefs.quality !== 'economy';
+  const bootShadowSize = shadowMapSizeFor(prefs.quality, renderer.capabilities.maxTextureSize);
+  sun.shadow.mapSize.set(bootShadowSize, bootShadowSize);
   sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 260;
-  const shadowExtent = 48;
+  sun.shadow.camera.far = 320;
+  // Mutable: applyPreferences retunes the extent per quality tier, and the
+  // per-frame texel snap below reads the live value.
+  let shadowExtent = bootTier.shadowExtent;
   sun.shadow.camera.left = -shadowExtent;
   sun.shadow.camera.right = shadowExtent;
   sun.shadow.camera.top = shadowExtent;
@@ -148,7 +158,7 @@ async function boot(): Promise<void> {
   scene.add(sun);
   scene.add(sun.target);
   const skyCycle = new SkyCycle(scene, sun, hemi, scene.fog as THREE.Fog);
-  skyCycle.setFogScale(prefs.quality === 'balanced' ? 0.78 : prefs.quality === 'ultra' ? 1.35 : 1);
+  skyCycle.setFogScale(bootTier.fogScale);
 
   // --- Realism foundation: streamed assets (real progress, non-blocking optional) ---
   setProgress(18, 'Loading realism assets...');
@@ -160,6 +170,21 @@ async function boot(): Promise<void> {
   });
   const groundDetail = assets.getTexture('ground-detail');
   const rockDetail = assets.getTexture('rock-detail');
+  // Terrain detail is viewed at grazing angles almost everywhere; anisotropy
+  // is what keeps it from smearing into mush a few metres ahead. Tier-capped
+  // and device-clamped, re-applied when the quality preset changes.
+  const detailTextures = [groundDetail, rockDetail, assets.getTexture('terrain-normal')]
+    .filter((t): t is THREE.Texture => t !== null);
+  const applyAnisotropy = (quality: AndroidPreferences['quality']) => {
+    const value = anisotropyFor(quality, renderer.capabilities.getMaxAnisotropy());
+    for (const texture of detailTextures) {
+      if (texture.anisotropy !== value) {
+        texture.anisotropy = value;
+        texture.needsUpdate = true;
+      }
+    }
+  };
+  applyAnisotropy(prefs.quality);
   // Environment lighting: real HDR sky when present, PNG equirect as fallback.
   const skyHdrTex = assets.getHDR('sky-hdr');
   const skyEnvTex = assets.getTexture('sky-env');
@@ -628,9 +653,7 @@ async function boot(): Promise<void> {
   };
   const frameStats = new FrameStats();
   const applyPixelRatio = () => {
-    const cap = prefs.quality === 'economy' ? .75 : prefs.quality === 'balanced' ? 1 : prefs.quality === 'ultra' ? 2 : 1.5;
-    const ratio = Math.min(2.25, Math.min(window.devicePixelRatio, cap) * prefs.renderScale * adaptiveScale);
-    renderer.setPixelRatio(Math.max(0.5, ratio));
+    renderer.setPixelRatio(pixelRatioFor(prefs.quality, window.devicePixelRatio, prefs.renderScale, adaptiveScale));
     post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
   };
   const applyPreferences = (next: AndroidPreferences) => {
@@ -639,7 +662,7 @@ async function boot(): Promise<void> {
     terrain.setQuality(tier);
     // View distance by quality: fog range scales so far landmarks read on
     // capable devices without paying for them on weaker ones.
-    skyCycle.setFogScale(next.quality === 'economy' ? .55 : next.quality === 'balanced' ? 0.78 : next.quality === 'ultra' ? 1.35 : 1);
+    skyCycle.setFogScale(graphicsTier(next.quality).fogScale);
     if (tier !== grassTier) {
       grass.mesh.removeFromParent();
       grass.mesh.geometry.dispose();
@@ -654,19 +677,40 @@ async function boot(): Promise<void> {
       scene.add(grass.mesh);
       grassTier = tier;
     }
-    const shadowSize = next.quality === 'balanced' ? 1024 : 2048;
+    const tierConfig = graphicsTier(next.quality);
+    const shadowSize = shadowMapSizeFor(next.quality, renderer.capabilities.maxTextureSize);
     if (sun.shadow.mapSize.x !== shadowSize) {
       sun.shadow.mapSize.set(shadowSize, shadowSize);
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
+    if (shadowExtent !== tierConfig.shadowExtent) {
+      shadowExtent = tierConfig.shadowExtent;
+      sun.shadow.camera.left = -shadowExtent;
+      sun.shadow.camera.right = shadowExtent;
+      sun.shadow.camera.top = shadowExtent;
+      sun.shadow.camera.bottom = -shadowExtent;
+      sun.shadow.camera.updateProjectionMatrix();
+    }
+    const shadowType = tierConfig.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (renderer.shadowMap.type !== shadowType) {
+      renderer.shadowMap.type = shadowType;
+      // The shadow-filter define is baked into every lit material's program;
+      // without this the type change silently does nothing until reload.
+      scene.traverse(object => {
+        const material = (object as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(material)) material.forEach(m => { m.needsUpdate = true; });
+        else if (material) material.needsUpdate = true;
+      });
+    }
     sun.castShadow = next.shadows && next.quality !== 'economy';
+    applyAnisotropy(next.quality);
     frameLimiter.setLimit(next.fpsLimit);
     if (!next.adaptiveResolution) adaptiveScale = 1;
     applyPixelRatio();
     post.setEffects(
       next.effects && !low(),
-      Math.min(1.2, next.bloomStrength * (next.quality === 'ultra' ? 1.3 : 1)),
+      Math.min(1.2, next.bloomStrength * tierConfig.bloomScale),
     );
     post.setGrade(next.grade);
     sound.volume = next.volume;
@@ -1332,6 +1376,7 @@ async function boot(): Promise<void> {
     terrain.update(player.position);
     const windStrength = 0.6 + weatherSnapshot.wind * 1.2;
     vegetation.update(player.position, t, windStrength);
+    vegetation.setSunLight(lightDir, sun.color, sun.intensity);
     // Wet ground sheen in rain: roughness eases down while it pours.
     const wetBlend = Math.min(1, renderDt * 2.5);
     const precipNow = Math.max(0, Math.min(1, weatherSnapshot.precipitation));
@@ -1340,7 +1385,7 @@ async function boot(): Promise<void> {
       material.roughness += (0.92 - precipNow * 0.3 - material.roughness) * wetBlend;
     }
     grass.mesh.visible = currentRealm.id === 'valley';
-    grass.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
+    grass.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35, lightDir);
     atmosphere.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
     life.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);
     exploration.setLighting(sun.color, sun.intensity * 0.5 + hemi.intensity * 0.35);

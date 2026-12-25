@@ -106,7 +106,10 @@ export class PostProcessing {
     if (!this.bloom) {
       this.bloom = new UnrealBloomPass(
         new THREE.Vector2(this.width * this.pixelRatio, this.height * this.pixelRatio),
-        this.bloomStrength, 0.22, 1.15,
+        // Threshold just under 1: sun disc, lanterns and emissive shrines
+        // glow, while lit terrain/sky (<= ~0.9 after ACES headroom) does not
+        // wash out. The old 1.15 threshold meant bloom almost never fired.
+        this.bloomStrength, 0.32, 0.95,
       );
       // Insert directly after the RenderPass.
       composer.passes.splice(1, 0, this.bloom);
@@ -137,9 +140,16 @@ export class PostProcessing {
   private applyGrade(grade: ColorGrade): void {
     this.gradeName = grade;
     const preset = GRADES[grade];
-    if (this.fxaa) this.fxaa.enabled = grade === 'vivid';
+    // FXAA runs whenever the composer does: the composer's render targets
+    // have no MSAA, so the canvas antialias flag only covers the direct
+    // (no-post) path. Previously FXAA was vivid-only, meaning turning bloom
+    // on silently turned antialiasing off. FXAA after OutputPass operates
+    // in sRGB, which is what it expects.
+    if (this.fxaa) this.fxaa.enabled = true;
     if (this.grade) {
-      this.grade.uniforms.uVignette.value = grade === 'vivid' ? 0.13 : 0;
+      // A whisper of vignette on every grade (stronger on vivid/mono)
+      // focuses the frame; it rides the grade pass that already runs.
+      this.grade.uniforms.uVignette.value = grade === 'vivid' ? 0.13 : grade === 'mono' ? 0.18 : 0.07;
       this.grade.uniforms.uExposure.value = preset.exposure;
       this.grade.uniforms.uSaturation.value = preset.saturation;
       this.grade.uniforms.uContrast.value = preset.contrast;
