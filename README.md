@@ -159,7 +159,7 @@ docs/           plan, route, Android build guide, performance-review prompt
   (`npm run cap:add` once, then `npm run cap:sync`) and test on real phones —
   especially 120/144 Hz frame pacing and thermal behaviour.
 - Tune Balanced/High/Ultra presets from measured on-device frame times.
-- Add proper PWA manifest/service-worker caching before distributing a link.
+- Add service-worker caching before distributing a link (the PWA manifest and icons already ship).
 - Expand authored landmarks, spirit behaviour, cosmetics and ambient events.
 - Record/listen-test audio loudness on speakers and headphones.
 
